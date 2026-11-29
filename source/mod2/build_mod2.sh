@@ -22,5 +22,6 @@ echo "version: $VN / $VC"
 "$PY" "$H/repack.py" "$BASE" "$W/unsigned.apk" "classes4.dex=$W/dex/classes.dex" "AndroidManifest.xml=$W/AndroidManifest.xml" "assets/typo_lm.bin=$H/typo_lm.bin" "assets/spell.tsv=$W/spell.tsv" "assets/emoji.tsv=$H/emoji.tsv"
 javac -nowarn -encoding UTF-8 -cp "$SIG" -d "$W/sign" "$H"/sign/*.java
 J="--add-exports java.base/sun.security.x509=ALL-UNNAMED --add-exports java.base/sun.security.pkcs=ALL-UNNAMED"
-java $J -cp "$(cpath "$SIG:$W/sign")" Sign "$H/sign/thock-mod.p12" "${THOCK_KEY_PASSWORD:?Set THOCK_KEY_PASSWORD}" thockmod "$W/unsigned.apk" "$OUT"
+SIGN_KEY="${THOCK_SIGNING_KEY:-$H/sign/thock-mod.p12}"
+java $J -cp "$(cpath "$SIG:$W/sign")" Sign "$SIGN_KEY" "${THOCK_KEY_PASSWORD:?Set THOCK_KEY_PASSWORD}" thockmod "$W/unsigned.apk" "$OUT"
 java $J -cp "$(cpath "$SIG:$W/sign")" Verify "$OUT"

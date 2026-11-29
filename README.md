@@ -34,7 +34,6 @@
 | `source/src/com/thock/keyboard/` | 자판·설정·교정·통계·이모지 구현 |
 | `source/mod2/` | 재패키징·서명·맞춤법 목록 빌드 도구와 데이터 |
 | `source/test/` | JVM 테스트와 모의 입력창 테스트 |
-| `HANDOFF.md` | 이전 작업의 인계·빌드 참고 문서. 앞부분의 맞춤법 작업 지시와 예전 메뉴 설명은 과거 기록입니다. |
 
 ## 빌드와 테스트
 
@@ -45,12 +44,14 @@ JDK 17, Python, Git Bash, `android-all.jar`, `r8lib.jar`, `apksig.jar`, 기존 �
 ```bash
 export PATH="$(cygpath -u "$JAVA_HOME")/bin:$PATH"
 T="$(cygpath -u "$DEVTOOLS_HOME")/android-extra"
+read -rs -p '서명 키 비밀번호: ' THOCK_KEY_PASSWORD; echo
+export THOCK_KEY_PASSWORD
 PY=python bash source/mod2/build_mod2.sh "$PWD/base.apk" \
   "$T/android-all.jar" "$T/r8lib.jar" "$T/apksig.jar" \
   "$PWD/out/dorok-keyboard-v5.5.0-mod-cursor.apk"
 ```
 
-빌드 스크립트는 `source/mod2/VERSION`의 표시 버전과 별도의 내부 버전 코드를 매니페스트에 반영하고, APK 재패키징 후 서명을 검증합니다. 버전 변경 시 `VERSION`도 함께 갱신합니다.
+빌드 스크립트는 `source/mod2/VERSION`의 표시 버전과 별도의 내부 버전 코드를 매니페스트에 반영하고, APK 재패키징 후 서명을 검증합니다. 버전 변경 시 `VERSION`도 함께 갱신합니다. 서명 키가 기본 위치에 없다면 `THOCK_SIGNING_KEY` 환경변수로 경로를 지정할 수 있습니다.
 
 빌드 후 PowerShell에서 `JAVA_HOME`과 `DEVTOOLS_HOME`이 설정된 상태로 저장소 루트에서 실행합니다.
 

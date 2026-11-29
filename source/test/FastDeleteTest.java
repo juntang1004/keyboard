@@ -3,8 +3,8 @@ public class FastDeleteTest {
   static void check(boolean b, String msg) { if (!b) throw new AssertionError(msg); }
   public static void main(String[] args) {
     for (int i = 1; i <= 6; i++) {
-      check(FastDelete.stage(i * 2000L - 1) == i - 1, "before stage " + i);
-      check(FastDelete.stage(i * 2000L) == i, "start stage " + i);
+      check(FastDelete.stage(i * FastDelete.STAGE_MS - 1) == i - 1, "before stage " + i);
+      check(FastDelete.stage(i * FastDelete.STAGE_MS) == i, "start stage " + i);
     }
     check(FastDelete.stage(60000) == 6, "all stage stays final");
     check(FastDelete.delayMillis(0) == FastDelete.delayMillis(3) && FastDelete.delayMillis(1) == FastDelete.delayMillis(4) && FastDelete.delayMillis(2) == FastDelete.delayMillis(5), "word speed equals corresponding character speed");

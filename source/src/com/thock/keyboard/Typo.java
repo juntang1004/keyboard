@@ -490,6 +490,8 @@ public final class Typo {
         String wantId, pressedId;      // 터치 보정 기록용
         boolean uu;                    // ㅠ·ㅜ 와 스페이스가 뒤바뀐 오타
         float x, y;
+        int strokeIndex;
+        char replacement;
     }
 
     /** 기록의 뒤쪽(최근 어절 3개까지)이 화면의 글과 같은지 확인하고, 가장 그럴듯한 고침 하나를 찾는다. */
@@ -497,30 +499,37 @@ public final class Typo {
 
     /** uuOnly: ㅠ·ㅜ 와 스페이스가 뒤바뀐 경우만 본다 (자동 교정용) */
     static Fix find(Host h, boolean uuOnly) {
-        if (!lmReady || log.isEmpty()) return null;
-        int n = log.size(), start = n, runs = 0;
+        InputConnection ic = h.ic();
+        CharSequence before = ic == null ? null : ic.getTextBeforeCursor(256, 0);
+        if (before == null) return null;
+        return findInText(log, before.toString(), uuOnly);
+    }
+
+    private static Fix findInText(List<Stroke> strokes, String before, boolean uuOnly) {
+        if (!lmReady || strokes.isEmpty()) return null;
+        int n = strokes.size(), start = n, runs = 0;
         while (start > 0 && n - start < 48) {
-            if (log.get(start - 1).c == ' ') { if (++runs >= 3) break; }
+            if (strokes.get(start - 1).c == ' ') { if (++runs >= 3) break; }
             start--;
         }
-        if (start > 0 && log.get(start - 1).c != ' ') {          // 어절 중간에서 끊기면 다음 어절부터
-            while (start < n && log.get(start).c != ' ') start++;
+        if (start > 0 && strokes.get(start - 1).c != ' ') {          // 어절 중간에서 끊기면 다음 어절부터
+            while (start < n && strokes.get(start).c != ' ') start++;
             if (start < n) start++;
         }
         int len = n - start;
         if (len < 3) return null;
         char[] keys = new char[len];
-        for (int i = 0; i < len; i++) keys[i] = log.get(start + i).c;
+        for (int i = 0; i < len; i++) keys[i] = strokes.get(start + i).c;
         String base = compose(keys, 0, len);
-        InputConnection ic = h.ic();
-        if (ic == null) return null;
-        CharSequence before = ic.getTextBeforeCursor(base.length(), 0);
-        if (before == null || !base.contentEquals(before)) { log.clear(); return null; }   // 화면과 다르면 믿지 않는다
+        if (!before.endsWith(base)) {
+            if (strokes == log) log.clear();
+            return null;
+        }
 
         double baseScore = score(base);
         Fix best = null;
         for (int i = 0; i < len; i++) {
-            Stroke s = log.get(start + i);
+            Stroke s = strokes.get(start + i);
             if (Float.isNaN(s.x)) continue;
             char alt;
             String altId;
@@ -555,6 +564,7 @@ public final class Typo {
                 f.blockKey = oldRun;
                 f.wantId = altId; f.pressedId = s.id; f.x = s.x; f.y = s.y;
                 f.uu = uu;
+                f.strokeIndex = start + i; f.replacement = alt;
                 best = f;
             }
             keys[i] = keep;
@@ -620,6 +630,10 @@ public final class Typo {
         replaceTail(h, f.oldTail, f.newTail, f.blockKey);
         h.show(null);
         pending = null;
+        learnFix(c, f);
+    }
+
+    private static void learnFix(Context c, Fix f) {
         try {                                          // 이 터치의 정답을 알았으니 터치 보정 기록에도 넣는다
             if (learn && c != null) {
                 Calib.Geo g = Calib.standard();
@@ -645,35 +659,60 @@ public final class Typo {
             if (!usable(h)) { reset(); return; }
             InputConnection ic = h.ic();
             if (ic == null) return;
+            CharSequence raw = ic.getTextBeforeCursor(256, 0);
+            String original = raw == null ? "" : raw.toString();
+            String result = original;
+            int scopeStart = -1;
+            ArrayList<Stroke> working = new ArrayList<>(log);
+            ArrayList<Fix> accepted = new ArrayList<>();
+            if (koq) {
+                for (int iter = 0; iter < working.size(); iter++) {
+                    Fix next = autoUU ? findInText(working, result, true) : null;
+                    if (next == null || next.delta <= T_AUTO_UU) {
+                        next = on && auto ? findInText(working, result, false) : null;
+                        if (next == null || next.delta <= T_AUTO) break;
+                    }
+                    if (!result.endsWith(next.oldTail)) break;
+                    int changedAt = result.length() - next.oldTail.length();
+                    scopeStart = scopeStart < 0 ? changedAt : Math.min(scopeStart, changedAt);
+                    result = result.substring(0, result.length() - next.oldTail.length()) + next.newTail;
+                    Stroke prev = working.get(next.strokeIndex);
+                    working.set(next.strokeIndex, new Stroke(next.replacement, prev.id, Float.NaN, Float.NaN));
+                    accepted.add(next);
+                }
+            }
+            ArrayList<String> ruleHits = new ArrayList<>();
             if (!rules.isEmpty()) {
-                CharSequence cs = ic.getTextBeforeCursor(40, 0);
-                String tail = cs == null ? "" : cs.toString();
-                int ws = tail.length();
-                while (ws > 0 && !isBoundary(tail.charAt(ws - 1))) ws--;
-                String[] m = ws < tail.length() ? matchRule(tail.substring(ws)) : null;
-                if (m == null) for (Map.Entry<String, String> e : rules.entrySet()) {     // 띄어쓰기가 들어 있는 오타는 예전처럼 끝부분 그대로
-                    String k = e.getKey();
-                    if (k.indexOf(' ') < 0 || !tail.endsWith(k)) continue;
-                    if (tail.length() > k.length() && !isBoundary(tail.charAt(tail.length() - k.length() - 1))) continue;
-                    m = new String[]{k, e.getValue(), k};
-                    break;
+                int start = scopeStart < 0 ? result.length() : Math.min(scopeStart, result.length());
+                while (start > 0 && !isBoundary(result.charAt(start - 1))) start--;
+                CorrectionBatch.Result batch = CorrectionBatch.apply(result.substring(start), rules);
+                result = result.substring(0, start) + batch.text;
+                ruleHits.addAll(batch.hits);
+                if (ruleHits.isEmpty()) {
+                    String best = null;
+                    for (Map.Entry<String, String> e : rules.entrySet()) {
+                        String k = e.getKey();
+                        if (k.indexOf(' ') < 0 || !result.endsWith(k)) continue;
+                        if (result.length() > k.length() && !isBoundary(result.charAt(result.length() - k.length() - 1))) continue;
+                        if (best == null || k.length() > best.length()) best = k;
+                    }
+                    if (best != null) { result = result.substring(0, result.length() - best.length()) + rules.get(best); ruleHits.add(best); }
                 }
-                if (m != null) {
-                    replaceTail(h, m[0], m[1], null);
-                    if (lastFix != null) lastFix.ruleKey = m[2];
-                    ruleStats.hit(m[2], FixStats.today(), FixStats.thisMonth());
-                    if (++dirty >= 5) saveData(c);
-                    clearPending();
-                    return;
-                }
+            }
+            if (!original.equals(result)) {
+                int common = 0;
+                while (common < original.length() && common < result.length() && original.charAt(common) == result.charAt(common)) common++;
+                if (common > 0 && common < original.length() && Character.isLowSurrogate(original.charAt(common)) && Character.isHighSurrogate(original.charAt(common - 1))) common--;
+                replaceTail(h, original.substring(common), result.substring(common), null);
+                int day = FixStats.today(), month = FixStats.thisMonth();
+                for (String key : ruleHits) ruleStats.hit(key, day, month);
+                if (!ruleHits.isEmpty() && ++dirty >= 5) saveData(c);
+                for (Fix acceptedFix : accepted) learnFix(c, acceptedFix);
+                h.show(null); clearPending();
+                return;
             }
             if (!koq) return;
-            if (autoUU) {                                  // ㅠ·ㅜ 오타는 확실하면 바로 고친다
-                Fix u = find(h, true);
-                if (u != null && u.delta > T_AUTO_UU) { apply(h, c, u); return; }
-            }
             Fix f = on && auto ? find(h) : pending;
-            if (on && auto && f != null && f.delta > T_AUTO) { apply(h, c, f); return; }
             // 단어 학습: 방금 끝난 어절 (제안이 걸려 있던 어절은 오타일 수 있으니 뺀다)
             if (learn && f == null && !log.isEmpty()) {
                 int n = log.size(), st = n;

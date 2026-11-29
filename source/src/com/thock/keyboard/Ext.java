@@ -2775,15 +2775,16 @@ public final class Ext {
                     int n = FastDelete.precedingWordLength(before);
                     if (n > 0) ic.deleteSurroundingText(n, 0);
                 }
-                long next = (stage + 1L) * 2000L - held;
+                long next = (stage + 1L) * FastDelete.STAGE_MS - held;
                 H.postDelayed(repeat[0], Math.min(FastDelete.delayMillis(stage), Math.max(1L, next)));
             } else {
                 fixBeforeBackspace();
                 finishComposing(); // long press removes a whole composed syllable
                 cjPress(K_BS, null); Typo.reset(); Spell.beforeKey(spellHost, false); Calib.noteBackspaceRepeat();
-                long next = (stage + 1L) * 2000L - held;
-                long delay = FastDelete.delayMillis(stage);
-                H.postDelayed(repeat[0], opt("fast_delete") ? Math.min(delay, Math.max(1L, next)) : delay);
+                long next = (stage + 1L) * FastDelete.STAGE_MS - held;
+                boolean fast = opt("fast_delete");
+                long delay = fast ? FastDelete.delayMillis(stage) : 120L;
+                H.postDelayed(repeat[0], fast ? Math.min(delay, Math.max(1L, next)) : delay);
             }
         };
         final Runnable longPress = () -> {

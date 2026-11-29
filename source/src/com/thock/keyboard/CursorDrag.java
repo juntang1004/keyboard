@@ -15,37 +15,46 @@ public final class CursorDrag {
     public static final float STEP = 0.044f, START_FAST = 0.215f, START_SLOW = 0.10f, REVERSE = 0.08f;
     public static final long SLOW_MS = 700;
 
-    private float origin, anchor;
+    private float origin, originY, anchor, anchorY;
     private long t0;
     private int dir;            // 마지막으로 움직인 방향 (-1, 0, 1)
+    private int dirY;
     private boolean active;
 
     /** 손가락이 닿은 곳과 시각(ms) */
-    public void start(float x, long t) { origin = x; anchor = x; t0 = t; dir = 0; active = false; }
+    public void start(float x, float y, long t) {
+        origin = anchor = x; originY = anchorY = y; t0 = t; dir = dirY = 0; active = false;
+    }
 
     public boolean active() { return active; }
     public float origin() { return origin; }
 
-    /** 커서 모드 시작 (스페이스 길게 누름 등): 지금 위치부터 잰다, 움직이지는 않음 */
-    public void activate(float x) { active = true; anchor = x; dir = 0; }
-
-    /** 글자 키 위에서 밀기: w = 키보드 폭. @return 움직일 칸 수 (+ 오른쪽, - 왼쪽) */
-    public int moveKey(float x, long t, float w, float speed) {
+    /** Any key: {horizontal, vertical} steps; holding still never produces steps. */
+    public int[] move2D(float x, float y, long t, float w, float h, float verticalStep, float speed) {
+        w = Math.max(1, w); h = Math.max(1, h); speed = Math.max(0.1f, speed);
         if (!active) {
-            float d = Math.abs(x - origin);
-            if (d < w * START_FAST && !(t - t0 >= SLOW_MS && d >= w * START_SLOW)) return 0;
-            active = true;
-            anchor = x;
-            dir = x > origin ? 1 : -1;
-            return dir;                     // 시작하면서 한 칸
+            float dx = (x - origin) / w, dy = (y - originY) / h;
+            float distance = Math.max(Math.abs(dx), Math.abs(dy));
+            if (distance < START_FAST && !(t - t0 >= SLOW_MS && distance >= START_SLOW)) return new int[]{0, 0};
+            active = true; anchor = x; anchorY = y; dir = dirY = 0;
+            if (Math.abs(dx) >= Math.abs(dy)) { dir = dx > 0 ? 1 : -1; return new int[]{dir, 0}; }
+            dirY = dy > 0 ? 1 : -1;
+            return new int[]{0, dirY};
         }
-        return steps(x, w * STEP / speed, w * REVERSE);
+        return new int[]{steps(x, w * STEP / speed, w * REVERSE),
+                verticalSteps(y, Math.max(1, verticalStep / speed), h * REVERSE)};
     }
 
-    /** 이미 시작된 상태(스페이스바)에서 밀기 */
-    public int moveActive(float x, float w, float speed) {
-        if (!active) return 0;
-        return steps(x, w * STEP / speed, w * REVERSE);
+    private int verticalSteps(float y, float step, float reverse) {
+        int n = 0;
+        if (dirY == 0) {
+            if (Math.abs(y - anchorY) < step) return 0;
+            dirY = y > anchorY ? 1 : -1;
+        } else if ((anchorY - y) * dirY >= reverse + step) {
+            dirY = -dirY; anchorY += dirY * (reverse + step); n += dirY;
+        }
+        while ((y - anchorY) * dirY >= step) { anchorY += dirY * step; n += dirY; }
+        return n;
     }
 
     private int steps(float x, float step, float reverse) {

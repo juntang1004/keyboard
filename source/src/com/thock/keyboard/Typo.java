@@ -650,6 +650,74 @@ public final class Typo {
 
     private static boolean isBoundary(char c) { return c == ' ' || c == '\n' || c == '.' || c == ',' || c == '?' || c == '!'; }
 
+    private static final class ExtraVowelFix {
+        final String before, after;
+        ExtraVowelFix(String before, String after) { this.before = before; this.after = after; }
+    }
+
+    /** Detect a likely extra ㅜ/ㅠ after a final consonant, retaining the consonant. */
+    private static ArrayList<ExtraVowelFix> extraVowelFixes(String word) {
+        ArrayList<ExtraVowelFix> fixes = new ArrayList<>();
+        if (!lmReady) return fixes;
+        while (word.length() >= 3) {
+            double base = score(word), bestGain = 10.0;
+            String best = null;
+            for (int i = 0; i + 1 < word.length(); i++) {
+                int first = word.charAt(i) - 0xAC00, second = word.charAt(i + 1) - 0xAC00;
+                if (first < 0 || first >= 11172 || second < 0 || second >= 11172) continue;
+                if (first % 28 != 0 || second % 28 != 0) continue;
+                int vowel = (second / 28) % 21;
+                if (vowel != 13 && vowel != 17) continue; // ㅜ / ㅠ
+                boolean registeredPair = false;
+                for (String key : rules.keySet()) {
+                    if (key == null || key.length() < 2 || key.indexOf(' ') >= 0) continue;
+                    int from = 0, at;
+                    while ((at = word.indexOf(key, from)) >= 0) {
+                        if (at <= i && at + key.length() >= i + 2) { registeredPair = true; break; }
+                        from = at + 1;
+                    }
+                    if (registeredPair) break;
+                }
+                if (registeredPair) continue; // Explicit user rules take priority and retain their counters.
+                char consonant = CjEngine.CHO.charAt(second / 588);
+                int finalIndex = CjEngine.JONG.indexOf(consonant);
+                if (finalIndex <= 0) continue;
+                String prefix = word.substring(0, i);
+                String suffix = word.substring(i + 2);
+                char joined = (char) (0xAC00 + first + finalIndex);
+                String candidate = prefix + joined + suffix;
+                double candidateScore = score(candidate);
+                double gain = candidateScore - base;
+                // If more text follows, prefer the existing space correction unless
+                // omitting the accidental vowel has substantially stronger evidence.
+                if (!suffix.isEmpty() && candidateScore - score(prefix + joined + " " + suffix) <= 5.0) continue;
+                if (gain > bestGain) { bestGain = gain; best = candidate; }
+            }
+            if (best == null) break;
+            fixes.add(new ExtraVowelFix(word, best));
+            word = best;
+        }
+        return fixes;
+    }
+
+    /** Remove the matching recorded key when available, so later space checks stay aligned. */
+    private static void removeRecordedVowel(ArrayList<Stroke> strokes, String before, String after) {
+        if (strokes.isEmpty()) return;
+        char[] keys = new char[strokes.size()];
+        for (int i = 0; i < keys.length; i++) keys[i] = strokes.get(i).c;
+        String base = compose(keys, 0, keys.length);
+        if (!before.endsWith(base)) { strokes.clear(); return; }
+        String prefix = before.substring(0, before.length() - base.length());
+        for (int i = 0; i < keys.length; i++) {
+            if (keys[i] != 'ㅜ' && keys[i] != 'ㅠ') continue;
+            char[] reduced = new char[keys.length - 1];
+            System.arraycopy(keys, 0, reduced, 0, i);
+            System.arraycopy(keys, i + 1, reduced, i, keys.length - i - 1);
+            if ((prefix + compose(reduced, 0, reduced.length)).equals(after)) { strokes.remove(i); return; }
+        }
+        strokes.clear();
+    }
+
     /**
      * 스페이스·마침표·엔터 등을 누르기 직전: 고정 바꾸기 → 자동 교정 → 단어 학습.
      */
@@ -665,6 +733,23 @@ public final class Typo {
             int scopeStart = -1;
             ArrayList<Stroke> working = new ArrayList<>(log);
             ArrayList<Fix> accepted = new ArrayList<>();
+            if (koq && autoUU && lmReady && !result.isEmpty()) {
+                int wordStart = result.length();
+                while (wordStart > 0 && !isBoundary(result.charAt(wordStart - 1))) wordStart--;
+                String word = result.substring(wordStart);
+                ArrayList<ExtraVowelFix> extras = extraVowelFixes(word);
+                boolean registeredContext = !CorrectionBatch.apply(word, rules).hits.isEmpty();
+                // A single text-only guess in an otherwise normal word is too ambiguous.
+                if (registeredContext || extras.size() >= 2) {
+                    String prefix = result.substring(0, wordStart);
+                    for (ExtraVowelFix extra : extras) {
+                        String next = prefix + extra.after;
+                        removeRecordedVowel(working, result, next);
+                        result = next;
+                        scopeStart = wordStart;
+                    }
+                }
+            }
             if (koq) {
                 for (int iter = 0; iter < working.size(); iter++) {
                     Fix next = autoUU ? findInText(working, result, true) : null;

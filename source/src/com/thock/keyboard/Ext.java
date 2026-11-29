@@ -2683,49 +2683,15 @@ public final class Ext {
         return longPressText(k.code, k.label);
     }
 
-    private static boolean spaceCursor;
-    private static float spaceX0, spaceDx, spaceY0, spaceDy;
-    /** 상하 이동도 켬 (설정 › 커서 이동) */
-    private static boolean spaceVertical() { return optOff("space_vertical"); }
-
-    /** 스페이스바 커서 이동 on/off, 계속 이동(아이폰식) on/off */
-    private static boolean spaceCursorOn() { return opt("space_cursor"); }
-    /** 기본은 삼성식(끈 거리만큼). 예전 기본값(계속 이동)이 너무 빨라서 새 키로 바꿈 */
-    private static boolean spaceJoystick() { return optOff("space_joystick2"); }
-    /** 글자 키 위에서 좌우로 밀어 커서 이동 (삼성 키보드처럼) */
+    /** 자판 위에서 밀어 커서 이동 */
     private static boolean keyCursorOn() { return opt("key_cursor"); }
     /** 키보드 폭 (커서 이동 거리 기준) */
     private static float kbW() { return svc == null ? 1080 : svc.getResources().getDisplayMetrics().widthPixels; }
+    private static float kbH() { return cjPanelInner != null && cjPanelInner.getHeight() > 0 ? cjPanelInner.getHeight() : dp(220); }
     /** 커서 이동 속도 배율 (1.0 = 기본) */
     private static float cursorSpeed() { return svc == null ? 1f : Math.max(1, Math.min(20, prefs().getInt("cursor_speed10", 10))) / 10f; }
 
-    /**
-     * 아이폰식: 누른 채로 있으면 계속 움직임. 처음 누른 곳에서 조금 벗어나면 천천히,
-     * 멀리 벗어날수록 빠르게 (손을 뗄 때까지).
-     */
-    private static final Runnable cursorRepeat = new Runnable() {
-        @Override public void run() {
-            if (!spaceCursor) return;
-            float dz = dp(14), dzv = dp(20);
-            float a = Math.abs(spaceDx), av = spaceVertical() ? Math.abs(spaceDy) : 0;
-            float dens = svc.getResources().getDisplayMetrics().density;
-            if (av > dzv && av - dzv > a - dz) {            // 상하
-                cursorStep(spaceDy > 0 ? KeyEvent.KEYCODE_DPAD_DOWN : KeyEvent.KEYCODE_DPAD_UP);
-                float over = (av - dzv) / dens;
-                long iv = (long) Math.max(70, Math.min(320, 320 - over * 5f));    // lines: slower than characters
-                H.postDelayed(this, Math.max(15, (long) (iv / cursorSpeed())));
-            } else if (a > dz) {
-                cursorStep(spaceDx > 0 ? KeyEvent.KEYCODE_DPAD_RIGHT : KeyEvent.KEYCODE_DPAD_LEFT);
-                float over = (a - dz) / dens;   // dp past the dead zone
-                long iv = (long) Math.max(25, Math.min(180, 180 - over * 3.2f));
-                H.postDelayed(this, Math.max(8, (long) (iv / cursorSpeed())));
-            } else {
-                H.postDelayed(this, 30);
-            }
-        }
-    };
-
-    /** 스페이스바 커서 이동 한 칸 + 짧은 진동 (한 칸씩 알기 쉽게) */
+    /** 커서 이동 한 칸 + 짧은 진동 */
     private static android.os.Vibrator vib;
     private static void cursorStep(int code) {
         arrow(code);
@@ -2734,13 +2700,6 @@ public final class Ext {
             if (vib == null) vib = (android.os.Vibrator) svc.getSystemService(Context.VIBRATOR_SERVICE);
             if (vib != null) vib.vibrate(android.os.VibrationEffect.createOneShot(14, 170));
         } catch (Throwable ignored) {}
-    }
-
-    private static void stopSpaceCursor() {
-        spaceCursor = false;
-        spaceDx = 0;
-        spaceDy = 0;
-        H.removeCallbacks(cursorRepeat);
     }
 
     private static void attachKey(View f, KS k) {
@@ -2787,6 +2746,23 @@ public final class Ext {
                 H.postDelayed(repeat[0], fast ? Math.min(delay, Math.max(1L, next)) : delay);
             }
         };
+        final Runnable backspaceOnce = () -> {
+            if (Spell.undo(spellHost, svc)) { Calib.discardPending(); Calib.fix.reset(); }
+            else if (Typo.undo(typoHost, svc)) { Calib.discardPending(); Calib.fix.reset(); }
+            else {
+                Spell.beforeKey(spellHost, false);
+                calibNoteTyped(K_BS);
+                fixBeforeBackspace();
+                cjPress(K_BS, null);
+                Typo.backspace();
+                if (mode == M_KOQ) Typo.schedule(typoHost); else Typo.reset();
+            }
+            fired[0] = true;
+        };
+        final Runnable backspaceHold = () -> {
+            backspaceOnce.run();
+            H.postDelayed(repeat[0], opt("fast_delete") ? FastDelete.delayMillis(0) : 120L);
+        };
         final Runnable longPress = () -> {
             if (emojiSearch) {                   // 검색 중: 길게 눌러 나오는 숫자·기호는 검색 칸으로
                 String lt = lpText((KS) f.getTag());
@@ -2796,15 +2772,6 @@ public final class Ext {
             Typo.reset();
             Spell.beforeKey(spellHost, false);
             KS kk = (KS) f.getTag();
-            if (kk.code == K_SPACE) {            // 스페이스 길게: 커서 이동 모드
-                fired[0] = true;
-                spaceCursor = true;
-                drag.activate(touchRawX);
-                finishComposing();
-                if (spaceJoystick()) { H.removeCallbacks(cursorRepeat); H.post(cursorRepeat); }
-                if (hapticOn()) f.performHapticFeedback(0);
-                return;
-            }
             String lt = lpText(kk);
             if (lt == null) return;
             fired[0] = true;
@@ -2840,7 +2807,7 @@ public final class Ext {
                 case MotionEvent.ACTION_DOWN:
                     fired[0] = false;
                     keyCursor[0] = false;
-                    drag.start(touchRawX, e.getEventTime());
+                    drag.start(touchRawX, touchRawY, e.getEventTime());
                     downY[0] = touchRawY;
                     v.setPressed(true);
                     feedback(v, code, true);
@@ -2853,65 +2820,27 @@ public final class Ext {
                     } else if (code == K_BS) {
                         deleteStarted[0] = android.os.SystemClock.uptimeMillis();
                         deleteAllDone[0] = false;
-                        if (Spell.undo(spellHost, svc)) { Calib.discardPending(); Calib.fix.reset(); }
-                        else if (Typo.undo(typoHost, svc)) { Calib.discardPending(); Calib.fix.reset(); }
-                        else {          // 고친 직후의 지우기 = 되돌리기, 아니면 보통 지우기
-                            Spell.beforeKey(spellHost, false);
-                            calibNoteTyped(K_BS);
-                            fixBeforeBackspace();
-                            cjPress(K_BS, null);
-                            Typo.backspace();
-                            if (mode == M_KOQ) Typo.schedule(typoHost); else Typo.reset();
+                        if (keyCursorOn()) {
+                            H.postDelayed(backspaceHold, 250);
+                        } else {
+                            backspaceOnce.run();
+                            H.postDelayed(repeat[0], 400);
                         }
-                        fired[0] = true;
-                        H.postDelayed(repeat[0], 400);
                     } else if (code == K_SHIFT) {
-                        cjPress(K_SHIFT, null);
-                        fired[0] = true;
-                    } else if (code == K_SPACE) {
-                        stopSpaceCursor();
-                        spaceX0 = touchRawX;
-                        spaceY0 = touchRawY;
-                        if (spaceCursorOn()) H.postDelayed(longPress, 400);
+                        if (!keyCursorOn()) { cjPress(K_SHIFT, null); fired[0] = true; }
                     } else if (lpText(kk) != null) {
                         H.postDelayed(longPress, 400);
                     }
                     return true;
                 case MotionEvent.ACTION_MOVE:
                     if (emojiSearch) return true;
-                    if (code == K_SPACE && spaceCursorOn()) {
-                        float dx = touchRawX - spaceX0;
-                        boolean vert = spaceVertical();
-                        float dy = vert ? touchRawY - spaceY0 : 0;
-                        boolean joy = spaceJoystick();
-                        if (!spaceCursor && (Math.abs(dx) > dp(14) || Math.abs(dy) > dp(20))) {
+                    if (keyCursorOn() && (!fired[0] || keyCursor[0])) {
+                        float ax = Math.abs(touchRawX - drag.origin()), ay = Math.abs(touchRawY - downY[0]);
+                        if (!keyCursor[0] && Math.max(ax, ay) > dp(12)) {
                             H.removeCallbacks(longPress);
-                            spaceCursor = true;
-                            fired[0] = true;
-                            finishComposing();
-                            if (joy) { H.removeCallbacks(cursorRepeat); H.post(cursorRepeat); }
-                            else { spaceX0 = touchRawX; spaceY0 = touchRawY; dx = 0; dy = 0; drag.activate(touchRawX); }
+                            H.removeCallbacks(backspaceHold);
                         }
-                        if (spaceCursor && joy) {
-                            spaceDx = dx;                 // 처음 누른 곳 기준 거리 → 속도
-                            spaceDy = dy;
-                        } else if (spaceCursor) {
-                            float w = kbW();
-                            int n = drag.moveActive(touchRawX, w, cursorSpeed());
-                            for (; n > 0; n--) cursorStep(KeyEvent.KEYCODE_DPAD_RIGHT);
-                            for (; n < 0; n++) cursorStep(KeyEvent.KEYCODE_DPAD_LEFT);
-                            if (vert) {
-                                float vs = dp(28) / cursorSpeed();      // one line per ~28dp
-                                while (dy >= vs) { cursorStep(KeyEvent.KEYCODE_DPAD_DOWN); spaceY0 += vs; dy -= vs; }
-                                while (dy <= -vs) { cursorStep(KeyEvent.KEYCODE_DPAD_UP); spaceY0 -= vs; dy += vs; }
-                            }
-                        }
-                    } else if (isLetterCode(code) && keyCursorOn() && (!fired[0] || keyCursor[0])) {
-                        // 글자 키 위에서 좌우로 밀기: 충분히 밀면 글자는 안 넣고 커서 이동 (삼성 키보드처럼)
-                        float w = kbW(), ax = Math.abs(touchRawX - drag.origin()), ay = Math.abs(touchRawY - downY[0]);
-                        if (!keyCursor[0] && ax > dp(12)) H.removeCallbacks(longPress);   // 밀기 시작하면 길게 누르기 취소
-                        if (!keyCursor[0] && ay > ax) return true;                        // 위아래로 더 많이 움직이면 시작 안 함
-                        int n = drag.moveKey(touchRawX, e.getEventTime(), w, cursorSpeed());
+                        int[] steps = drag.move2D(touchRawX, touchRawY, e.getEventTime(), kbW(), kbH(), dp(28), cursorSpeed());
                         if (!keyCursor[0] && drag.active()) {
                             keyCursor[0] = true;
                             fired[0] = true;
@@ -2923,19 +2852,26 @@ public final class Ext {
                             finishComposing();
                             if (hapticOn()) v.performHapticFeedback(0);
                         }
-                        for (; n > 0; n--) cursorStep(KeyEvent.KEYCODE_DPAD_RIGHT);
-                        for (; n < 0; n++) cursorStep(KeyEvent.KEYCODE_DPAD_LEFT);
+                        for (int n = steps[0]; n > 0; n--) cursorStep(KeyEvent.KEYCODE_DPAD_RIGHT);
+                        for (int n = steps[0]; n < 0; n++) cursorStep(KeyEvent.KEYCODE_DPAD_LEFT);
+                        for (int n = steps[1]; n > 0; n--) cursorStep(KeyEvent.KEYCODE_DPAD_DOWN);
+                        for (int n = steps[1]; n < 0; n++) cursorStep(KeyEvent.KEYCODE_DPAD_UP);
                     }
                     return true;
                 case MotionEvent.ACTION_UP:
                     v.setPressed(false);
                     H.removeCallbacks(longPress);
+                    H.removeCallbacks(backspaceHold);
                     H.removeCallbacks(repeat[0]);
                     if (!fired[0] && emojiSearch && emojiSearchKey(code, kk.label)) {
                         feedback(v, code, false);
                         return true;
                     }
-                    if (!fired[0]) {
+                    if (!fired[0] && code == K_BS) {
+                        backspaceOnce.run();
+                    } else if (!fired[0] && code == K_SHIFT) {
+                        cjPress(K_SHIFT, null);
+                    } else if (!fired[0]) {
                         boolean bd = typoBoundary(code, kk.label);
                         if (bd && svc != null && Typo.usable(typoHost)) Typo.countWord(svc);   // 1,000어절당 교정 횟수의 분모
                         Spell.beforeKey(spellHost, bd);
@@ -2950,14 +2886,13 @@ public final class Ext {
                         calibNoteTyped(code);
                     }
                     else if (code != K_BS && code != K_SHIFT) Typo.reset();
-                    if (code == K_SPACE) stopSpaceCursor();
                     feedback(v, code, false);
                     return true;
                 case MotionEvent.ACTION_CANCEL:
                     v.setPressed(false);
                     H.removeCallbacks(longPress);
+                    H.removeCallbacks(backspaceHold);
                     H.removeCallbacks(repeat[0]);
-                    if (code == K_SPACE) stopSpaceCursor();
                     return true;
             }
             return true;

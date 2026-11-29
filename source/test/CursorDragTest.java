@@ -23,9 +23,9 @@ public class CursorDragTest {
             int f = Integer.parseInt(p[0]); float x = Float.parseFloat(p[1]);
             if (si + 1 < starts.length - 1 && f >= starts[si + 1]) {
                 if (si >= 0) { int e = report(si, sam[si], lo, cur); err += e; if (e > 1) bad++; }
-                si++; d = new CursorDrag(); d.start(x, ms(f)); cur = lo = sam[si][0]; continue;
+                si++; d = new CursorDrag(); d.start(x, 0, ms(f)); cur = lo = sam[si][0]; continue;
             }
-            cur = Math.max(0, Math.min(23, cur + d.moveKey(x, ms(f), 1080, 1f)));
+            cur = Math.max(0, Math.min(23, cur + d.move2D(x, 0, ms(f), 1080, 500, 75, 1f)[0]));
             lo = Math.min(lo, cur);
         }
         int e = report(si, sam[si], lo, cur); err += e; if (e > 1) bad++;

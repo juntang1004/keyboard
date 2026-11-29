@@ -2,16 +2,16 @@ package com.thock.keyboard;
 
 /** Timed long-press deletion; word boundaries are whitespace. */
 public final class FastDelete {
-    public static final long STAGE_MS = 1500L;
+    public static final long STAGE_MS = 1400L;
     public static int stage(long heldMillis) {
         return heldMillis < 0 ? 0 : (int) Math.min(6, heldMillis / STAGE_MS);
     }
     /** Same three speeds for individual characters and whole words. */
     public static long delayMillis(int stage) {
         switch (Math.max(0, stage) % 3) {
-            case 0: return 100;
-            case 1: return 65;
-            default: return 40;
+            case 0: return 90;
+            case 1: return 60;
+            default: return 37;
         }
     }
     public static int precedingWordLength(CharSequence text) {

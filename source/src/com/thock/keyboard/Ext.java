@@ -1438,8 +1438,13 @@ public final class Ext {
         InputConnection ic = svc == null ? null : svc.getCurrentInputConnection();
         if (ic == null) return;
         finishComposing();
-        // Move the cursor ourselves so it stops at the start/end of the text instead of
-        // the key event escaping the field and moving focus to another view.
+        // Only the editor knows visual line breaks created by wrapping.
+        // Let it handle vertical movement instead of treating paragraph breaks as lines.
+        if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN) {
+            sendArrowKey(ic, code);
+            return;
+        }
+        // Handle horizontal movement ourselves to keep it within the text field.
         ExtractedText et = null;
         try { et = ic.getExtractedText(new ExtractedTextRequest(), 0); } catch (Throwable ignored) {}
         if (et != null && et.text != null && et.selectionStart >= 0) {
@@ -1457,14 +1462,6 @@ public final class Ext {
                 case KeyEvent.KEYCODE_DPAD_RIGHT:
                     if (!selectMode && et.selectionStart != et.selectionEnd) np = Math.max(et.selectionStart, et.selectionEnd);
                     else if (pos < len) { np = pos + 1; if (np < len && Character.isLowSurrogate(txt.charAt(np)) && Character.isHighSurrogate(txt.charAt(np - 1))) np++; }
-                    break;
-                case KeyEvent.KEYCODE_DPAD_UP:
-                    if (lastIndexOfNl(txt, pos) < 0) np = 0;            // first line: go to start, don't leave the field
-                    else { sendArrowKey(ic, code); return; }
-                    break;
-                case KeyEvent.KEYCODE_DPAD_DOWN:
-                    if (indexOfNl(txt, pos) < 0) np = len;             // last line: go to end
-                    else { sendArrowKey(ic, code); return; }
                     break;
                 case KeyEvent.KEYCODE_MOVE_HOME: {
                     int nl = lastIndexOfNl(txt, pos); np = nl + 1; break;

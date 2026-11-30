@@ -4,7 +4,7 @@
 
 ## 설치
 
-- [최신 APK 다운로드](https://github.com/juntang1004/keyboard/raw/main/out/dorok-keyboard-v5.5.0-mod-cursor.apk)
+- [최신 APK 다운로드](https://github.com/juntang1004/keyboard/releases/latest)
 - 설치 후 앱을 열고 **키보드 전환**에서 도록 키보드를 선택합니다.
 - 같은 서명 키로 만든 이전 수정판에는 덮어쓰기 설치할 수 있습니다. 원본 앱이나 다른 키로 서명한 앱은 서명이 달라 덮어쓰기 설치가 되지 않을 수 있습니다. 기존 앱을 삭제하면 그 앱의 로컬 설정과 기록도 삭제될 수 있습니다.
 

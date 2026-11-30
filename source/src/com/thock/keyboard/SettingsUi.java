@@ -635,7 +635,7 @@ public final class SettingsUi {
         divider(m);
         Typo.load(a);
         Spell.load(a);
-        navRow(m, LineIcon.MESSAGE, "오타 제안 · 자동 교정", (Typo.on ? "제안 켜짐" : "제안 꺼짐") + " · 자동 교정 " + (Typo.auto ? "모두" : Typo.autoUU ? "ㅠ·ㅜ만" : "꺼짐")
+        navRow(m, LineIcon.MESSAGE, "오타 제안 · 자동 교정", (Typo.on ? "제안 켜짐" : "제안 꺼짐") + " · 주변 오타 자동 교정 " + (Typo.autoUU ? "켜짐" : "꺼짐")
                 + " · 맞춤법 " + (Spell.on ? "켜짐" : "꺼짐"), () -> open("typo"));
         divider(m);
         Calib.load(a);
@@ -1431,14 +1431,13 @@ public final class SettingsUi {
         Typo.load(a);
         compact = true;
         LinearLayout b = scaffold("오타 제안 · 자동 교정", null, true);
-        b.addView(tv("쿼티 한글의 스페이스↔ㅠ·ㅜ 뒤바뀜을 찾아요. ㅈ/ㄷ·ㅓ/ㅏ처럼 옆 키를 누른 오타는 지우고 다시 칠 때 모아서 자동 교정에 등록할 수 있어요", 12.5f, sub, false), mlp(-1, -2, 4, 3, 4, 0));
+        b.addView(tv("쿼티 한글의 스페이스↔ㅊ·ㅍ·ㅠ·ㅜ 오타를 찾아요. 옆 키를 누른 오타는 지우고 다시 칠 때 모아서 자동 교정에 등록할 수 있어요", 12.5f, sub, false), mlp(-1, -2, 4, 3, 4, 0));
         LinearLayout c = card(b, null);
         ((LinearLayout.LayoutParams) c.getLayoutParams()).topMargin = dp(12);
         switchRow(c, "오타 제안", "고칠 말을 툴바에 보여줘요", Typo.on, v -> { Typo.on = v; Typo.saveFlags(a); });
         divider(c);
-        switchRow(c, "ㅠ·ㅜ 오타 자동 교정", "확실하면 바로 고쳐요 (바부먹자 → 밥 먹자)", Typo.autoUU, v -> { Typo.autoUU = v; Typo.saveFlags(a); });
+        switchRow(c, "ㅊ·ㅍ·ㅠ·ㅜ 오타 자동 교정", "스페이스와 잘못 누른 오타를 확실할 때 고쳐요", Typo.autoUU, v -> { Typo.autoUU = v; Typo.saveFlags(a); });
         divider(c);
-        switchRow(c, "그 밖의 오타도 자동 교정", "아주 확실할 때만 바로 고쳐요", Typo.auto, v -> { Typo.auto = v; Typo.saveFlags(a); });
         divider(c);
         switchRow(c, "자동 학습", "지우고 다시 친 오타를 모아요", Typo.learn, v -> { Typo.learn = v; Typo.saveFlags(a); });
         LinearLayout m = card(b, "내 오타");
@@ -1456,7 +1455,7 @@ public final class SettingsUi {
         note(b, "비밀번호·이메일·주소 입력칸에서는 제안도 학습도 하지 않아요. 배운 내용은 이 폰 안에만 저장돼요 (이 앱은 인터넷 권한이 없어요).");
         note(b, "ㅠㅠ, ㅜㅜ 처럼 같은 키를 겹쳐 친 것은 건드리지 않아요.");
         note(b, "오타 제안과 맞춤법 제안이 같이 생기면 오타 제안을 먼저 보여줘요.");
-        note(b, "ㅠ·ㅜ·그 밖의 자동 교정은 바로 지우기를 누르면 되돌아가요. 맞춤법 제안은 천지인·나랏글·쿼티 모든 한글 자판에서 동작하고, 자동으로 바꾸지는 않아요.");
+        note(b, "주변 오타 자동 교정은 바로 지우기를 누르면 되돌아가요. 맞춤법 제안은 천지인·나랏글·쿼티 모든 한글 자판에서 동작하고, 자동으로 바꾸지는 않아요.");
         return (View) b.getParent();
     }
 

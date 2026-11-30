@@ -45,7 +45,7 @@ public final class Typo {
 
     static final double T_SUGGEST = 1.0, T_AUTO = 6.0, T_AUTO_UU = 3.0, KNOWN_BONUS = 6.0;
     static final int MANUAL = 1000000;      // 직접 등록한 단어 표시
-    private static final String OVER = "ㅌㅊㅍㅠㅜㅡ";   // 스페이스 바로 윗줄 키
+    private static final String OVER = "ㅊㅍㅠㅜ";   // 스페이스 주변에서 교정할 키
 
     // ------------------------------------------------------------------ settings & personal data
     private static boolean loaded;
@@ -554,7 +554,6 @@ public final class Typo {
             String cand = compose(keys, 0, len);
             double d = score(cand) - baseScore + llr;
             boolean uu = s.c == 'ㅠ' || s.c == 'ㅜ' || alt == 'ㅠ' || alt == 'ㅜ';
-            if (uuOnly && !uu) { keys[i] = keep; continue; }
             if (d > T_SUGGEST && (best == null || d > best.delta)) {
                 Fix f = new Fix();
                 f.delta = d;
@@ -753,10 +752,7 @@ public final class Typo {
             if (koq) {
                 for (int iter = 0; iter < working.size(); iter++) {
                     Fix next = autoUU ? findInText(working, result, true) : null;
-                    if (next == null || next.delta <= T_AUTO_UU) {
-                        next = on && auto ? findInText(working, result, false) : null;
-                        if (next == null || next.delta <= T_AUTO) break;
-                    }
+                    if (next == null || next.delta <= T_AUTO_UU) break;
                     if (!result.endsWith(next.oldTail)) break;
                     int changedAt = result.length() - next.oldTail.length();
                     scopeStart = scopeStart < 0 ? changedAt : Math.min(scopeStart, changedAt);

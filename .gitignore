@@ -17,5 +17,7 @@ __pycache__/
 # Source archive may contain signing credentials; track source files instead
 out/dorok-keyboard-mod-source.zip
 
-# Duplicate APK wrapper; the installable APK is tracked directly
+# APKs are distributed through releases, not Git history
+out/*.apk
+# Duplicate APK wrapper
 out/*-apk.zip

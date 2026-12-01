@@ -3,6 +3,7 @@ package io.github.juntang1004.ttkeyboard;
 import static org.junit.Assert.*;
 
 import android.app.Activity;
+import android.graphics.Rect;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.MotionEvent;
@@ -148,6 +149,63 @@ public class KeyboardFieldLayoutTest {
         requests.clear();
         press("문자 자판으로");
         assertEquals(Collections.singletonList("@symbols"), requests);
+    }
+
+    @Test public void toolbarUsesLeftAreaForSuggestionsAndHidesThemForPrivateFields() {
+        show(EditorPolicy.Page.KOREAN);
+        assertNull(find(panel, "한국어 · 두벌식, 입력기 선택"));
+        assertNull(find(panel, "입력기 선택"));
+        assertNotNull(find(panel, "커서 왼쪽"));
+        assertNotNull(find(panel, "커서 오른쪽"));
+        assertNotNull(find(panel, "키보드 설정"));
+        panel.setPrivateField(false);
+        panel.setSuggestion("되게");
+        press("교정 제안 적용");
+        press("교정 제안 닫기");
+        assertEquals(Arrays.asList("@accept", "@dismiss"), requests);
+        panel.setPrivateField(true);
+        panel.setSuggestion("되게");
+        for (String name : Arrays.asList("교정 제안 적용", "교정 제안 닫기")) {
+            View action = find(panel, name);
+            assertTrue(name, action == null || !action.isShown());
+        }
+    }
+
+    @Test public void adjacentKoreanAndEnglishKeysKeepTheirOwnSideOfTheHitBoundary() {
+        panel.setPrivateField(false);
+        for (boolean korean : new boolean[] {true, false}) {
+            show(korean ? EditorPolicy.Page.KOREAN : EditorPolicy.Page.ENGLISH);
+            String first = korean ? "ㅂ" : "q";
+            String second = korean ? "ㅈ" : "w";
+            Rect a = keyBounds(first);
+            Rect b = keyBounds(second);
+            assertEquals(a.right, b.left);
+            requests.clear();
+            tapRootAt(a.right - 1, a.exactCenterY());
+            tapRootAt(b.left, b.exactCenterY());
+            assertEquals(Arrays.asList(first, second), requests);
+        }
+    }
+
+    private Rect keyBounds(String name) {
+        View key = find(panel, name);
+        assertNotNull(name, key);
+        Rect bounds = new Rect(0, 0, key.getWidth(), key.getHeight());
+        panel.offsetDescendantRectToMyCoords(key, bounds);
+        return bounds;
+    }
+
+    private void tapRootAt(float x, float y) {
+        long start = SystemClock.uptimeMillis();
+        for (int action : new int[] {MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+            MotionEvent event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, x, y, 0);
+            try {
+                assertTrue(panel.dispatchTouchEvent(event));
+            } finally {
+                event.recycle();
+            }
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(5, TimeUnit.MILLISECONDS);
+        }
     }
 
     private void assertAllSymbolButtonsEmitAscii() {

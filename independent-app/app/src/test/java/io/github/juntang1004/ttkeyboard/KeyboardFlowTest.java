@@ -5,6 +5,7 @@ import static org.junit.Assert.*;
 import android.app.AlertDialog;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.res.TypedArray;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -27,6 +28,7 @@ import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.ImageButton;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -50,6 +52,7 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -368,6 +371,70 @@ public class KeyboardFlowTest {
 
     @Test @Config(qualifiers = "ko-rKR-w411dp-h820dp-port-420dpi")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void exportTypingFeedbackSettingsPreviewWhenRequested() throws IOException {
+        Path dir = previewDirectory();
+        SettingsActivity settings = Robolectric.buildActivity(SettingsActivity.class).setup().get();
+        View page = settings.findViewById(android.R.id.content);
+        measureExactly(page, 1080, 2153);
+        writeSettingsSection(dir, "settings-feedback.png", page, settings.findViewById(R.id.tt_vibration_strength_slider));
+        writeSettingsSection(dir, "settings-correction.png", page, settings.findViewById(R.id.tt_rule_add_button));
+    }
+
+    @Test @Config(qualifiers = "ko-rKR-w411dp-h820dp-port-420dpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void exportTouchCalibrationPracticeWhenRequested() throws IOException {
+        Path dir = previewDirectory();
+        try (ActivityController<SettingsActivity> settings = Robolectric.buildActivity(SettingsActivity.class).setup()) {
+            assertTrue(settings.get().findViewById(R.id.tt_touch_calibrate_button).performClick());
+            Intent launch = Shadows.shadowOf(settings.get()).getNextStartedActivity();
+            assertNotNull(launch);
+            assertEquals(TouchCalibrationActivity.class.getName(), launch.getComponent().getClassName());
+            try (ActivityController<TouchCalibrationActivity> training =
+                         Robolectric.buildActivity(TouchCalibrationActivity.class, launch).setup()) {
+                View screen = training.get().getWindow().getDecorView();
+                // The offscreen software canvas does not composite the window surface behind its decor.
+                TypedArray theme = training.get().obtainStyledAttributes(new int[]{android.R.attr.windowBackground});
+                try {
+                    assertTrue(theme.hasValue(0));
+                    screen.setBackground(theme.getDrawable(0));
+                } finally {
+                    theme.recycle();
+                }
+                ArrayList<View> matches = new ArrayList<>();
+                screen.findViewsWithText(matches, "한국어 연습", View.FIND_VIEWS_WITH_TEXT);
+                assertEquals(1, matches.size());
+                assertTrue(matches.get(0).performClick());
+                measureExactly(screen, 1080, 2153);
+                matches.clear();
+                screen.findViewsWithText(matches, TouchCalibrationActivity.PROMPTS[0], View.FIND_VIEWS_WITH_TEXT);
+                assertEquals(1, matches.size());
+                assertTrue(matches.get(0).getGlobalVisibleRect(new Rect()));
+                String firstKey = TouchCalibrationActivity.targets(TouchCalibrationActivity.PROMPTS[0]).substring(0, 1);
+                View key = findKey(screen, firstKey);
+                assertNotNull(firstKey, key);
+                assertTrue(key.getGlobalVisibleRect(new Rect()));
+                writePng(dir, "touch-calibration-practice.png", screen);
+            }
+        }
+    }
+
+    private static void writeSettingsSection(Path dir, String name, View page, View control) throws IOException {
+        assertNotNull(name, control);
+        View parent = control;
+        while (!(parent instanceof ScrollView) && parent.getParent() instanceof View) {
+            parent = (View) parent.getParent();
+        }
+        assertTrue(parent instanceof ScrollView);
+        ScrollView scroll = (ScrollView) parent;
+        Rect bounds = new Rect(0, 0, control.getWidth(), control.getHeight());
+        scroll.offsetDescendantRectToMyCoords(control, bounds);
+        scroll.scrollTo(0, Math.max(0, bounds.centerY() - scroll.getHeight() / 2));
+        assertTrue(control.getGlobalVisibleRect(bounds));
+        writePng(dir, name, page);
+    }
+
+    @Test @Config(qualifiers = "ko-rKR-w411dp-h820dp-port-420dpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     public void exportPortraitHostPreviewsWhenRequested() throws IOException {
         Path dir = previewDirectory();
         SettingsActivity settings = Robolectric.buildActivity(SettingsActivity.class).setup().get();
@@ -376,6 +443,12 @@ public class KeyboardFlowTest {
         panel.show(EditorPolicy.Page.KOREAN, false, false, "↵", false);
         measurePanel(panel, 1080, 2153);
         writePng(dir, "keyboard-light.png", panel);
+        panel.setPrivateField(false);
+        panel.setSuggestion("되게");
+        measurePanel(panel, 1080, 2153);
+        assertNotNull(findKey(panel, "교정 제안 적용"));
+        writePng(dir, "keyboard-suggestion.png", panel);
+        panel.setSuggestion(null);
         panel.show(EditorPolicy.Page.ENGLISH, false, false, "↵", false);
         measurePanel(panel, 1080, 2153);
         writePng(dir, "keyboard-english.png", panel);

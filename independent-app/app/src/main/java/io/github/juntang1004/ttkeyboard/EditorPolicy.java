@@ -76,6 +76,16 @@ final class EditorPolicy {
                 || (type & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0;
     }
 
+    static boolean allowsTypingAssistance(int type, int options) {
+        if ((type & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT
+                || privateField(type, options) || asciiOnly(options)) return false;
+        int variation = type & InputType.TYPE_MASK_VARIATION;
+        return variation == InputType.TYPE_TEXT_VARIATION_NORMAL
+                || variation == InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE
+                || variation == InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE
+                || variation == InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT;
+    }
+
     /** TYPE_NULL editors (terminals, games) cannot hold a composing region; send plain text and keys. */
     static boolean rawKeys(int type) {
         return (type & InputType.TYPE_MASK_CLASS) == InputType.TYPE_NULL;

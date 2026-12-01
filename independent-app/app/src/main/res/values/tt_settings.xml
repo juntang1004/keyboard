@@ -24,7 +24,8 @@
     <string name="tt_number_row">숫자줄 표시</string>
     <string name="tt_key_feedback">키 입력 반응</string>
     <string name="tt_key_sound">입력 소리</string>
-    <string name="tt_key_vibration">입력 진동</string>
+    <string name="tt_vibration_strength">진동 세기</string>
+    <string name="tt_vibration_value">진동 세기 %1$d%%</string>
     <string name="tt_theme">테마</string>
     <string name="tt_theme_choice">테마 · %1$s</string>
     <string name="tt_theme_system">시스템 설정</string>
@@ -36,7 +37,7 @@
     <item type="id" name="tt_height_slider"/>
     <item type="id" name="tt_number_switch"/>
     <item type="id" name="tt_sound_switch"/>
-    <item type="id" name="tt_vibration_switch"/>
+    <item type="id" name="tt_vibration_strength_slider"/>
     <item type="id" name="tt_theme_button"/>
     <item type="id" name="tt_setup_action"/>
 </resources>

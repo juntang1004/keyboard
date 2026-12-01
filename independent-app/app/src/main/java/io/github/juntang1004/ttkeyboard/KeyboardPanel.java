@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
+import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -18,10 +19,16 @@ import android.widget.ImageButton;
 import android.widget.LinearLayout;
 
 import java.util.Locale;
+import java.util.ArrayList;
 
 /** The visible keys and their hit areas share the same row geometry. */
 final class KeyboardPanel extends LinearLayout {
-    interface Listener { void onKey(String key); }
+    interface Listener {
+        void onKey(String key);
+        default void onKeyWithNeighbor(String key, String alternative) { onKey(key); }
+    }
+
+    interface PracticeListener { void onSample(boolean recorded); }
 
     private static final String[] KOREAN = {"ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ", "ㅁㄴㅇㄹㅎㅗㅓㅏㅣ", "ㅋㅌㅊㅍㅠㅜㅡ"};
     private static final String[] KOREAN_SHIFT = {"ㅃㅉㄸㄲㅆㅛㅕㅑㅒㅖ", KOREAN[1], KOREAN[2]};
@@ -41,6 +48,17 @@ final class KeyboardPanel extends LinearLayout {
     };
 
     private final Listener listener;
+    private final TouchPointers pointers;
+    private final ArrayList<TouchPointers.Cell> cells = new ArrayList<>();
+    private boolean privateField = true;
+    private boolean shiftedLetters;
+    private String suggestion;
+    private LinearLayout suggestionStrip;
+    private String practiceKey;
+    private PracticeListener practiceListener;
+    private TouchPointers.Cell suggestedTarget;
+    private float suggestedX, suggestedY;
+    private long suggestedAt;
     private EditorPolicy.Page basePage = EditorPolicy.Page.KOREAN;
     private EditorPolicy.Page sourceTextPage = EditorPolicy.Page.KOREAN;
     private EditorPolicy.Page currentPage;
@@ -60,10 +78,41 @@ final class KeyboardPanel extends LinearLayout {
     KeyboardPanel(Context context, Listener listener) {
         super(context);
         this.listener = listener;
+        pointers = new TouchPointers(this);
         setOrientation(VERTICAL);
         setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         setGravity(Gravity.BOTTOM);
         setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+    }
+
+    void setPrivateField(boolean value) {
+        if (value != privateField) cancelKeyRepeats();
+        privateField = value;
+        if (value) setSuggestion(null);
+    }
+
+    void setSuggestion(String label) {
+        String next = privateField || TextUtils.isEmpty(label) ? null : label;
+        if (TextUtils.equals(suggestion, next)) return;
+        suggestion = next;
+        renderSuggestion();
+    }
+
+    private void renderSuggestion() {
+        if (suggestionStrip == null) return;
+        suggestionStrip.removeAllViews();
+        if (suggestion == null) return;
+        Button accept = button(suggestion, "@accept", "교정 제안 적용", 14, function, ink, true);
+        accept.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View view, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(view, info);
+                info.setText(accept.getText());
+                info.setContentDescription("교정 제안 적용, " + accept.getText());
+            }
+        });
+        suggestionStrip.addView(accept, new LayoutParams(0, -1, 1));
+        suggestionStrip.addView(button("×", "@dismiss", "교정 제안 닫기", 20, paper, ink, true),
+                new LayoutParams(dp(36), -1));
     }
 
     void setFieldPolicy(EditorPolicy.Page basePage, boolean asciiOnly) {
@@ -91,6 +140,7 @@ final class KeyboardPanel extends LinearLayout {
             page = EditorPolicy.Page.ENGLISH;
         setSourceTextPage(page);
         currentPage = page;
+        shiftedLetters = shifted || capsLocked;
         enterLabel = TextUtils.isEmpty(actionLabel) ? "엔터" : actionLabel;
         boolean dark = KeyboardOptions.isDark(context);
         highContrast = KeyboardOptions.highContrast(context);
@@ -102,7 +152,7 @@ final class KeyboardPanel extends LinearLayout {
                 + "|" + numericPin + "|" + sourceTextPage;
         if (next.equals(signature)) return;
         signature = next;
-        cancelKeyRepeats();
+        cancelButtonRepeat();
         removeAllViews();
         compact = config.orientation == Configuration.ORIENTATION_LANDSCAPE;
         int rows = numberRow ? 5 : 4;
@@ -141,20 +191,9 @@ final class KeyboardPanel extends LinearLayout {
         LinearLayout bar = new LinearLayout(getContext());
         bar.setGravity(Gravity.CENTER_VERTICAL);
         addView(bar, new LayoutParams(-1, dp(barHeight)));
-        String label;
-        switch (currentPage) {
-            case KOREAN: label = "한국어 · 두벌식"; break;
-            case ENGLISH: label = "English · QWERTY"; break;
-            case SYMBOLS: label = "기호"; break;
-            case EMOJI: label = "이모지"; break;
-            case PHONE: label = "전화번호"; break;
-            case DATE: label = "날짜 · 시간"; break;
-            default: label = "숫자";
-        }
-        Button language = button(label, "@ime", label + ", 입력기 선택", 14, paper, ink, true);
-        language.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        language.setPadding(dp(12), 0, dp(4), 0);
-        bar.addView(language, new LayoutParams(0, -1, 1));
+        suggestionStrip = new LinearLayout(getContext());
+        bar.addView(suggestionStrip, new LayoutParams(0, -1, 1));
+        renderSuggestion();
         if (EditorPolicy.isNumericPage(basePage) && currentPage != basePage) {
             String labelForKeypad = basePage == EditorPolicy.Page.DATE ? "날짜"
                     : basePage == EditorPolicy.Page.PHONE ? "전화" : "숫자";
@@ -378,6 +417,7 @@ final class KeyboardPanel extends LinearLayout {
     }
 
     private void bindAction(View b, String key) {
+        b.setTag(key);
         b.setSoundEffectsEnabled(false);
         b.setHapticFeedbackEnabled(false);
         b.setOnClickListener(v -> activate(v, key));
@@ -387,6 +427,8 @@ final class KeyboardPanel extends LinearLayout {
     private void activate(View button, String key) {
         // An accessibility click from the old panel can arrive after the editor has changed.
         if (numericPin && !pinKeyAllowed(key)) return;
+        if (training()) return;
+        if (!"@accept".equals(key)) suggestedTarget = null;
         KeyFeedback.play(button, key);
         listener.onKey(key);
         if ("@shift".equals(key)) announceForAccessibility(shiftDescription);
@@ -423,7 +465,7 @@ final class KeyboardPanel extends LinearLayout {
         button.setOnTouchListener((v, event) -> {
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
-                cancelKeyRepeats();
+                cancelButtonRepeat();
                 heldRepeatKey = button;
                 repeatAction = repeat;
             } else if (heldRepeatKey == button && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)) {
@@ -436,6 +478,12 @@ final class KeyboardPanel extends LinearLayout {
     }
 
     void cancelKeyRepeats() {
+        pointers.cancel();
+        suggestedTarget = null;
+        cancelButtonRepeat();
+    }
+
+    private void cancelButtonRepeat() {
         if (heldRepeatKey == null) return;
         if (repeatAction != null) heldRepeatKey.removeCallbacks(repeatAction);
         heldRepeatKey.cancelPendingInputEvents();
@@ -447,6 +495,160 @@ final class KeyboardPanel extends LinearLayout {
     @Override protected void onDetachedFromWindow() {
         cancelKeyRepeats();
         super.onDetachedFromWindow();
+    }
+
+    @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+        super.onLayout(changed, l, t, r, b);
+        cells.clear();
+        collectCells(this, 0, 0);
+    }
+
+    private void collectCells(android.view.ViewGroup group, int left, int top) {
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child.getVisibility() != VISIBLE) continue;
+            int x = left + child.getLeft(), y = top + child.getTop();
+            if (child instanceof android.view.ViewGroup) {
+                collectCells((android.view.ViewGroup) child, x, y);
+            } else if (child.getTag() instanceof String && child.getWidth() > 0 && child.getHeight() > 0) {
+                String key = (String) child.getTag();
+                int letter = letterIndex(currentPage, key);
+                // Digit alternatives are attached only to the first physical typing row.
+                int position = group.getParent() == this ? indexOfChild(group) : -1;
+                boolean digitShortcut = position == 1 && !numberRow && !EditorPolicy.isNumericPage(currentPage);
+                String digit = digitShortcut ? String.valueOf((i + 1) % 10) : null;
+                cells.add(new TouchPointers.Cell(child, key, currentPage, letter, digit,
+                        new Rect(x, y, x + child.getWidth(), y + child.getHeight())));
+            }
+        }
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        return pointers.dispatch(event);
+    }
+
+    TouchPointers.Cell cellAt(float x, float y) {
+        for (TouchPointers.Cell c : cells) if (c.bounds.contains((int) Math.floor(x), (int) Math.floor(y))) return c;
+        return null;
+    }
+
+    static int letterIndex(EditorPolicy.Page language, String key) {
+        if (!isAlphabet(language) || key == null || key.length() != 1) return -1;
+        char letter = Character.toLowerCase(key.charAt(0));
+        String[] rows = language == EditorPolicy.Page.ENGLISH ? ENGLISH : KOREAN;
+        int offset = 0;
+        for (int r = 0; r < rows.length; r++) {
+            int col = rows[r].indexOf(letter);
+            if (col < 0 && language == EditorPolicy.Page.KOREAN) col = KOREAN_SHIFT[r].indexOf(letter);
+            if (col >= 0) return offset + col;
+            offset += rows[r].length();
+        }
+        return -1;
+    }
+
+    static String unshiftedLetters(EditorPolicy.Page page) {
+        String[] rows = page == EditorPolicy.Page.KOREAN ? KOREAN : ENGLISH;
+        return rows[0] + rows[1] + rows[2];
+    }
+
+    private String letterGlyph(int letter) {
+        String[] rows = currentPage == EditorPolicy.Page.ENGLISH ? ENGLISH : shiftedLetters ? KOREAN_SHIFT : KOREAN;
+        for (String row : rows) {
+            if (letter < row.length()) {
+                char glyph = row.charAt(letter);
+                return String.valueOf(shiftedLetters ? Character.toUpperCase(glyph) : glyph);
+            }
+            letter -= row.length();
+        }
+        throw new IllegalArgumentException("letter index");
+    }
+
+    void touchAction(View view, String key) {
+        activate(view.isAttachedToWindow() ? view : this, key);
+    }
+
+    void touchTap(TouchPointers.Cell hit, float x, float y) {
+        if (training()) {
+            samplePractice(hit, x, y);
+            return;
+        }
+        if (hit.page != currentPage) {
+            // A preceding pointer switched pages. Deliver the key the user actually saw at touch-down.
+            touchAction(hit.view, hit.key);
+            return;
+        }
+        TouchPointers.Cell chosen = calibrated(hit, x, y);
+        String key = chosen.letter >= 0 ? letterGlyph(chosen.letter) : chosen.key;
+        TouchPointers.Cell alternative = spaceNeighbor(hit, x, y);
+        if (alternative != null && chosen == hit) {
+            suggestedTarget = alternative.letter >= 0 && TouchLearning.enabled(getContext()) ? alternative : null;
+            suggestedX = x;
+            suggestedY = y;
+            suggestedAt = android.os.SystemClock.uptimeMillis();
+            KeyFeedback.play(hit.view.isAttachedToWindow() ? hit.view : this, key);
+            listener.onKeyWithNeighbor(key, alternative.key);
+        } else {
+            touchAction(chosen.view, key);
+        }
+    }
+
+    private TouchPointers.Cell calibrated(TouchPointers.Cell hit, float x, float y) {
+        if (privateField || hit.letter < 0 || hit.page != currentPage
+                || Math.max(Math.abs(hit.x(x)), Math.abs(hit.y(y))) < .36f
+                || !TouchLearning.enabled(getContext())) return hit;
+        float best = TouchLearning.score(getContext(), currentPage, compact, hit.letter, hit.x(x), hit.y(y), false) - .30f;
+        TouchPointers.Cell chosen = hit;
+        for (TouchPointers.Cell c : cells) {
+            if (c == hit || c.letter < 0 || c.page != currentPage) continue;
+            float dx = c.x(x), dy = c.y(y);
+            if (Math.abs(dx) > .67f || Math.abs(dy) > .67f) continue;
+            float score = TouchLearning.score(getContext(), currentPage, compact, c.letter, dx, dy, true);
+            if (score < best) { chosen = c; best = score; }
+        }
+        return chosen;
+    }
+
+    private TouchPointers.Cell spaceNeighbor(TouchPointers.Cell hit, float x, float y) {
+        if (privateField || hit.page != EditorPolicy.Page.KOREAN || currentPage != hit.page) return null;
+        boolean space = "@space".equals(hit.key);
+        if ((!space && !nearSpaceLetter(hit.key)) || (space ? hit.y(y) > -.32f : hit.y(y) < .32f)) return null;
+        for (TouchPointers.Cell c : cells) {
+            if (space ? !nearSpaceLetter(c.key) : !"@space".equals(c.key)) continue;
+            if (x >= c.bounds.left && x < c.bounds.right && Math.abs(c.y(y)) < .70f) return c;
+        }
+        return null;
+    }
+
+    private static boolean nearSpaceLetter(String key) { return key.length() == 1 && "ㅊㅍㅠㅜ".contains(key); }
+
+    void confirmSuggestedTouch(String intendedKey) {
+        TouchPointers.Cell target = suggestedTarget;
+        suggestedTarget = null;
+        if (privateField || target == null || target.page != currentPage || !target.key.equals(intendedKey)
+                || android.os.SystemClock.uptimeMillis() - suggestedAt > 15000) return;
+        TouchLearning.record(getContext(), currentPage, compact, target.letter,
+                target.x(suggestedX), target.y(suggestedY));
+    }
+
+    void setPractice(String target, PracticeListener callback) {
+        practiceKey = target;
+        practiceListener = callback;
+    }
+
+    boolean training() { return practiceListener != null; }
+
+    private void samplePractice(TouchPointers.Cell hit, float x, float y) {
+        if (privateField || hit.letter < 0 || hit.page != currentPage) { practiceListener.onSample(false); return; }
+        int wanted = letterIndex(currentPage, practiceKey);
+        for (TouchPointers.Cell c : cells) {
+            if (c.letter == wanted && wanted >= 0) {
+                boolean recorded = TouchLearning.record(getContext(), currentPage, compact, wanted, c.x(x), c.y(y));
+                if (recorded) KeyFeedback.play(hit.view, c.key);
+                practiceListener.onSample(recorded);
+                return;
+            }
+        }
+        practiceListener.onSample(false);
     }
 
     private LinearLayout row() {

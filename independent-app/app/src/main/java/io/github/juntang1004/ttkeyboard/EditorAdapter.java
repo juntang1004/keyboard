@@ -80,6 +80,15 @@ final class EditorAdapter {
     boolean shifted() { return shifted || capsLock; }
     boolean capsLocked() { return capsLock; }
     boolean composing() { return !composer.isEmpty(); }
+    int caretPosition() { return caret; }
+    boolean hasSelection() { return selection; }
+    boolean entersNewline() {
+        return enterAction == EditorPolicy.ENTER_NEWLINE && !raw && EditorPolicy.multiLine(inputType);
+    }
+    void replacementCommitted(int end) {
+        caret = end;
+        selection = false;
+    }
 
     /** Called from onStartInput. A restart in the same field type keeps the visible page (rotation). */
     void startInput(int type, int options, int customActionId, boolean customLabel,
@@ -365,11 +374,12 @@ final class EditorAdapter {
 
     private void enter() {
         flush();
+        int before = caret;
         caret = -1;
         if (enterAction != EditorPolicy.ENTER_NEWLINE) {
             if (!editor.performAction(enterAction)) editor.sendEnter();
         } else if (!raw && EditorPolicy.multiLine(inputType)) {
-            editor.commit("\n");
+            if (editor.commit("\n")) caret = following(before, "\n");
         } else {
             editor.sendEnter();
         }

@@ -16,6 +16,8 @@ final class KeyboardOptions {
     private static final String THEME = "theme";
     private static final String KEY_SOUND = "key_sound";
     private static final String KEY_VIBRATION = "key_vibration";
+    private static final String VIBRATION_STRENGTH = "vibration_strength";
+    static final int DEFAULT_VIBRATION_STRENGTH = 60;
 
     private KeyboardOptions() {}
 
@@ -51,12 +53,17 @@ final class KeyboardOptions {
         prefs(context).edit().putBoolean(KEY_SOUND, enabled).apply();
     }
 
-    static boolean keyVibration(Context context) {
-        return prefs(context).getBoolean(KEY_VIBRATION, true);
+    static int vibrationStrength(Context context) {
+        SharedPreferences options = prefs(context);
+        if (options.contains(VIBRATION_STRENGTH)) {
+            return Math.max(0, Math.min(100, options.getInt(VIBRATION_STRENGTH, DEFAULT_VIBRATION_STRENGTH)));
+        }
+        return options.getBoolean(KEY_VIBRATION, true) ? DEFAULT_VIBRATION_STRENGTH : 0;
     }
 
-    static void setKeyVibration(Context context, boolean enabled) {
-        prefs(context).edit().putBoolean(KEY_VIBRATION, enabled).apply();
+    static void setVibrationStrength(Context context, int strength) {
+        prefs(context).edit().putInt(VIBRATION_STRENGTH, Math.max(0, Math.min(100, strength)))
+                .remove(KEY_VIBRATION).apply();
     }
 
     static String theme(Context context) {

@@ -50,6 +50,7 @@ public final class SettingsActivity extends Activity {
     private EditText sample;
     private TextView stateTitle;
     private Button setupAction, manageAction;
+    private TypingSettings typingSettings;
 
     @Override protected void onCreate(Bundle state) {
         boolean dark = KeyboardOptions.isDark(this);
@@ -86,6 +87,8 @@ public final class SettingsActivity extends Activity {
         addTest(page);
         addAppearance(page);
         addFeedback(page);
+        typingSettings = new TypingSettings(this);
+        typingSettings.addTo(page);
         setContentView(scroll);
         frame.requestFocus();
         Object retained = getLastNonConfigurationInstance();
@@ -123,9 +126,20 @@ public final class SettingsActivity extends Activity {
         state.putInt(SCROLL, scroll.getScrollY());
     }
 
+    @Override protected void onStart() {
+        super.onStart();
+        KeyFeedback.acquire(this);
+    }
+
+    @Override protected void onStop() {
+        KeyFeedback.release();
+        super.onStop();
+    }
+
     @Override protected void onResume() {
         super.onResume();
         updateStatus();
+        if (typingSettings != null) typingSettings.refresh();
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -296,10 +310,49 @@ public final class SettingsActivity extends Activity {
     private void addFeedback(LinearLayout page) {
         LinearLayout group = addSettingsGroup(page, R.string.tt_key_feedback);
         addSwitch(group, R.id.tt_sound_switch, R.string.tt_key_sound, R.drawable.ic_sound,
-                KeyboardOptions.keySound(this), (button, value) -> KeyboardOptions.setKeySound(this, value));
+                KeyboardOptions.keySound(this), (button, value) -> {
+                    KeyboardOptions.setKeySound(this, value);
+                    if (value) KeyFeedback.playSound(this);
+                });
+        group.findViewById(R.id.tt_sound_switch).setSoundEffectsEnabled(false);
         divider(group);
-        addSwitch(group, R.id.tt_vibration_switch, R.string.tt_key_vibration, R.drawable.ic_vibration,
-                KeyboardOptions.keyVibration(this), (button, value) -> KeyboardOptions.setKeyVibration(this, value));
+        LinearLayout header = row();
+        header.setMinimumHeight(dp(48));
+        icon(header, R.drawable.ic_vibration);
+        header.addView(label(R.string.tt_vibration_strength, 16, ink, true), elastic());
+        TextView amount = label(R.string.tt_percent, 15, accent, true);
+        header.addView(amount);
+        group.addView(header);
+
+        SeekBar strength = new SeekBar(this);
+        strength.setId(R.id.tt_vibration_strength_slider);
+        strength.setMax(100);
+        strength.setKeyProgressIncrement(5);
+        strength.setProgress(KeyboardOptions.vibrationStrength(this));
+        strength.setThumbTintList(ColorStateList.valueOf(accent));
+        strength.setProgressTintList(ColorStateList.valueOf(accent));
+        updateVibrationLabel(amount, strength);
+        strength.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            private boolean dragging;
+            @Override public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
+                updateVibrationLabel(amount, bar);
+                if (fromUser) {
+                    KeyboardOptions.setVibrationStrength(SettingsActivity.this, value);
+                    if (!dragging) KeyFeedback.vibrate(SettingsActivity.this);
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) { dragging = true; }
+            @Override public void onStopTrackingTouch(SeekBar bar) {
+                dragging = false;
+                KeyFeedback.vibrate(SettingsActivity.this);
+            }
+        });
+        group.addView(strength, new LinearLayout.LayoutParams(MATCH, dp(48)));
+    }
+
+    private void updateVibrationLabel(TextView amount, SeekBar bar) {
+        amount.setText(getString(R.string.tt_percent, bar.getProgress()));
+        bar.setContentDescription(getString(R.string.tt_vibration_value, bar.getProgress()));
     }
 
     private void addSwitch(LinearLayout group, int id, int label, int icon, boolean checked,

@@ -12,23 +12,32 @@ import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 
 /**
- * IME entry point. Holds no editor text: composition lives in the engine's single syllable and
- * EditorInfo is reduced to integer flags plus the app's action label.
+ * IME entry point. CorrectionSession keeps a bounded, transient keystroke window for
+ * eligible text fields. Private fields bypass suggestion and touch learning.
  */
 public final class KeyboardService extends InputMethodService implements KeyboardPanel.Listener {
     private final EditorAdapter adapter = new EditorAdapter(new ConnectionEditor(), SystemClock::uptimeMillis);
     private KeyboardPanel panel;
+    private final CorrectionSession corrections = new CorrectionSession();
+    private boolean assistanceAllowed;
+    private boolean processingKey;
     private String actionLabel = "↵";
     private SharedPreferences appearance;
     // SharedPreferences keeps listeners weakly; this field keeps it alive until onDestroy.
     private final SharedPreferences.OnSharedPreferenceChangeListener appearanceChanged =
             (prefs, key) -> refresh();
+    private final SharedPreferences.OnSharedPreferenceChangeListener typingChanged =
+            (prefs, key) -> { configureCorrections(); refresh(); };
 
     @Override
     public void onCreate() {
         super.onCreate();
         appearance = KeyboardOptions.prefs(this);
         appearance.registerOnSharedPreferenceChangeListener(appearanceChanged);
+        TypingOptions.prefs(this).registerOnSharedPreferenceChangeListener(typingChanged);
+        TypingOptions.rulePrefs(this).registerOnSharedPreferenceChangeListener(typingChanged);
+        KeyFeedback.acquire(this);
+        KoreanLexicon.preload(this);
     }
 
     @Override
@@ -50,6 +59,9 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     @Override
     public void onStartInput(EditorInfo info, boolean restarting) {
         super.onStartInput(info, restarting);
+        assistanceAllowed = info != null && EditorPolicy.allowsTypingAssistance(info.inputType, info.imeOptions);
+        configureCorrections();
+        if (panel != null) panel.setPrivateField(!assistanceAllowed);
         if (panel != null) panel.cancelKeyRepeats();
         if (info == null) {
             adapter.startInput(0, 0, 0, false, -1, -1, restarting);
@@ -70,6 +82,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
 
     @Override
     public void onFinishInputView(boolean finishingInput) {
+        corrections.clear();
         if (panel != null) panel.cancelKeyRepeats();
         adapter.flush();
         super.onFinishInputView(finishingInput);
@@ -77,6 +90,9 @@ public final class KeyboardService extends InputMethodService implements Keyboar
 
     @Override
     public void onFinishInput() {
+        assistanceAllowed = false;
+        if (panel != null) panel.setPrivateField(true);
+        corrections.clear();
         adapter.finishInput();
         super.onFinishInput();
     }
@@ -85,12 +101,20 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     public void onUpdateSelection(int oldSelStart, int oldSelEnd, int newSelStart, int newSelEnd,
                                   int candidatesStart, int candidatesEnd) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd);
+        if (!processingKey && (newSelStart != newSelEnd || newSelEnd != adapter.caretPosition())) {
+            corrections.clear();
+            if (panel != null) panel.setSuggestion(null);
+        }
         adapter.selectionChanged(newSelStart, newSelEnd, candidatesStart, candidatesEnd);
     }
 
     @Override
     public void onDestroy() {
         if (appearance != null) appearance.unregisterOnSharedPreferenceChangeListener(appearanceChanged);
+        TypingOptions.prefs(this).unregisterOnSharedPreferenceChangeListener(typingChanged);
+        TypingOptions.rulePrefs(this).unregisterOnSharedPreferenceChangeListener(typingChanged);
+        KeyFeedback.release();
+        corrections.clear();
         adapter.finishInput();
         panel = null;
         super.onDestroy();
@@ -98,22 +122,50 @@ public final class KeyboardService extends InputMethodService implements Keyboar
 
     @Override
     public void onKey(String key) {
+        onKeyWithNeighbor(key, null);
+    }
+
+    @Override
+    public void onKeyWithNeighbor(String key, String alternative) {
         if ("@settings".equals(key)) {
+            corrections.clear();
             openSettings();
             return;
         }
         if ("@ime".equals(key)) {
+            corrections.clear();
             showPicker();
             return;
         }
-        if (adapter.onKey(key)) refresh();
+        processingKey = true;
+        try {
+            boolean redraw = assistanceAllowed
+                    ? corrections.dispatch(key, alternative, adapter, getCurrentInputConnection())
+                    : adapter.onKey(key);
+            if (redraw) refresh();
+            if (panel != null) {
+                String intended = corrections.takeConfirmedNeighbor();
+                if (intended != null) panel.confirmSuggestedTouch(intended);
+                panel.setSuggestion(assistanceAllowed ? corrections.label() : null);
+            }
+        } finally {
+            processingKey = false;
+        }
+    }
+
+    private void configureCorrections() {
+        corrections.configure(assistanceAllowed && TypingOptions.suggestions(this),
+                assistanceAllowed && TypingOptions.autoCorrect(this),
+                assistanceAllowed ? TypingOptions.rules(this) : java.util.Collections.emptyMap());
     }
 
     private void refresh() {
         if (panel != null) {
+            panel.setPrivateField(!assistanceAllowed);
             panel.setFieldPolicy(adapter.basePage(), adapter.asciiOnly(), adapter.numericPin());
             panel.setSourceTextPage(adapter.textPage());
             panel.show(adapter.page(), adapter.shifted(), adapter.capsLocked(), actionLabel, adapter.secondSymbols());
+            panel.setSuggestion(assistanceAllowed ? corrections.label() : null);
         }
     }
 

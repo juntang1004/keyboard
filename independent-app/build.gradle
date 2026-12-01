@@ -1,0 +1,10 @@
+plugins {
+    id 'com.android.application' version '8.5.2' apply false
+}
+
+def sharedTools = providers.environmentVariable('DEVTOOLS_HOME')
+if (sharedTools.isPresent()) {
+    subprojects {
+        layout.buildDirectory.set(new File(sharedTools.get(), "work/tt-independent/${project.name}"))
+    }
+}

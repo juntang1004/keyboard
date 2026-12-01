@@ -1,0 +1,31 @@
+plugins {
+    id 'com.android.application'
+}
+android {
+    namespace 'io.github.juntang1004.ttkeyboard'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'io.github.juntang1004.ttkeyboard'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '0.1.0'
+    }
+    signingConfigs {
+        debug {
+            def localKey = providers.environmentVariable('TT_KEYBOARD_DEBUG_STORE')
+            if (localKey.isPresent()) {
+                storeFile file(localKey.get())
+            }
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+dependencies {
+    implementation project(':engine')
+    testImplementation 'junit:junit:4.13.2'
+}

@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">ㅠㅜ 키보드</string>
+    <string name="layout_name">한국어 두벌식 · English QWERTY</string>
+    <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#4B3CC8</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">#F7F5FF</item>
+        <item name="android:windowBackground">#F7F5FF</item>
+    </style>
+</resources>

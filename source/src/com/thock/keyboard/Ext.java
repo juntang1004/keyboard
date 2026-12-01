@@ -55,7 +55,7 @@ public final class Ext {
 
     // ---------------------------------------------------------------- reflection
     private static Field fKeyViews, fPrefs;
-    private static Method mGetFrame, mFinishComposing, mTypeText, mOpenClipboard, mDoBackspace, mGetHaptic;
+    private static Method mGetFrame, mFinishComposing, mTypeText, mDoBackspace, mGetHaptic;
 
     private static Field field(Class<?> c, String n) {
         try { Field f = c.getDeclaredField(n); f.setAccessible(true); return f; } catch (Throwable t) { return null; }
@@ -71,7 +71,6 @@ public final class Ext {
         fPrefs = field(c, "prefs");
         mFinishComposing = method(c, "finishComposing");
         mTypeText = method(c, "typeText", String.class);
-        mOpenClipboard = method(c, "openClipboard");
         mDoBackspace = method(c, "doBackspace");
         try {
             Class<?> kv = Class.forName("com.thock.keyboard.KeyboardService$KeyView");
@@ -134,7 +133,7 @@ public final class Ext {
             return true;
         }
         // A panel is covering the keys: don't route anything to keys.
-        if (isVisible(editPanel) || isVisible(phrasePanel) || isVisible(phraseEditPanel) || isVisible(emojiPanel)) return true;
+        if (clipOpen() || isVisible(editPanel) || isVisible(phrasePanel) || isVisible(phraseEditPanel) || isVisible(emojiPanel)) return true;
 
         switch (am) {
             case MotionEvent.ACTION_DOWN:
@@ -229,6 +228,7 @@ public final class Ext {
         if (contains(editPanel, rx, ry)) return editPanel;
         if (contains(phrasePanel, rx, ry)) return phrasePanel;
         if (contains(phraseEditPanel, rx, ry)) return phraseEditPanel;
+        if (contains(clipPanel, rx, ry)) return clipPanel;
         if (contains(emojiPanel, rx, ry)) return emojiPanel;
         if (contains(emojiSearchBar, rx, ry)) return emojiSearchBar;
         if (contains(toolbar, rx, ry)) return toolbar;
@@ -377,7 +377,14 @@ public final class Ext {
         cHint = intField("colorHint", Color.GRAY);
 
         Context c = s;
-        LinearLayout outer = new LinearLayout(c);
+        LinearLayout outer = new LinearLayout(c) {
+            @Override protected void onWindowVisibilityChanged(int visibility) {
+                super.onWindowVisibilityChanged(visibility);
+                if (svc != s) return;
+                H.removeCallbacks(scanScreenshots);
+                if (visibility == View.VISIBLE) { H.post(Ext::readPrimaryClip); H.post(scanScreenshots); }
+            }
+        };
         outer.setOrientation(LinearLayout.VERTICAL);
         outer.setBackgroundColor(cBg);
 
@@ -407,6 +414,13 @@ public final class Ext {
         emojiPanel = buildEmojiPanel(c);
         emojiPanel.setVisibility(View.GONE);
         stack.addView(emojiPanel, new FrameLayout.LayoutParams(-1, -1));
+        clipPanel = new ClipPanel(c, cBg, cText, cKey, new ClipPanel.Host() {
+            public boolean accepts(MixedClips.Item item) { return acceptsImage(item); }
+            public void paste(MixedClips.Item item) { pasteClipItem(item); }
+            public void close() { closeTools(); }
+        });
+        clipPanel.setVisibility(View.GONE);
+        stack.addView(clipPanel, new FrameLayout.LayoutParams(-1, -1));
         final Context ec = c.getApplicationContext();
         new Thread(() -> Emoji.load(ec), "emoji-load").start();
         outer.addView(stack, new LinearLayout.LayoutParams(-1, -2));
@@ -774,55 +788,107 @@ public final class Ext {
         }
         Typo.schedule(typoHost);
     }
+    private static ClipPanel clipPanel;
     private static String latestClip;
+    private static boolean sensitiveClip;
+    private static long primaryTime;
+    private static MixedClips.Item chipImage;
     private static android.content.ClipboardManager clipMgr;
     private static android.content.ClipboardManager.OnPrimaryClipChangedListener clipListener;
+    private static final Runnable scanScreenshots = new Runnable() {
+        public void run() {
+            if (svc == null || toolbar == null || toolbar.getWindowVisibility() != View.VISIBLE
+                    || !toolbar.isAttachedToWindow()) return;
+            ScreenshotFolder.scan(svc);
+            H.postDelayed(this, 2500);
+        }
+    };
 
-    /** Listen to the system clipboard so the chip always shows the newest copy. */
     private static void watchClipboard() {
-        try {
-            android.content.ClipboardManager cm = (android.content.ClipboardManager) svc.getSystemService(Context.CLIPBOARD_SERVICE);
-            if (clipMgr != null && clipListener != null) { try { clipMgr.removePrimaryClipChangedListener(clipListener); } catch (Throwable ignored) {} }
-            clipMgr = cm;
-            clipListener = () -> H.post(Ext::refreshClipChip);
-            cm.addPrimaryClipChangedListener(clipListener);
-        } catch (Throwable t) { android.util.Log.w("ThockExt", "watchClipboard", t); }
+        if (clipMgr != null && clipListener != null) clipMgr.removePrimaryClipChangedListener(clipListener);
+        clipMgr = (android.content.ClipboardManager) svc.getSystemService(Context.CLIPBOARD_SERVICE);
+        clipListener = () -> H.post(Ext::readPrimaryClip);
+        clipMgr.addPrimaryClipChangedListener(clipListener);
+        readPrimaryClip();
     }
 
-    /** Chip right of the clipboard icon: first 5 characters of the newest copied text; tap = paste it. */
+    private static void readPrimaryClip() {
+        if (svc == null || clipMgr == null) return;
+        latestClip = null;
+        sensitiveClip = false;
+        primaryTime = 0;
+        try {
+            android.content.ClipData data = clipMgr.getPrimaryClip();
+            if (data != null && data.getItemCount() > 0) {
+                android.content.ClipDescription d = data.getDescription();
+                primaryTime = d.getTimestamp();
+                sensitiveClip = d.getExtras() != null && d.getExtras().getBoolean("android.content.extra.IS_SENSITIVE", false);
+                android.content.ClipData.Item first = data.getItemAt(0);
+                if (first.getUri() == null && first.getText() != null) latestClip = first.getText().toString();
+                MixedClips.observe(svc, data);
+            }
+        } catch (SecurityException ignored) {}
+        refreshClipChip();
+    }
+
+    static void clipHistoryChanged() {
+        if (svc == null) return;
+        if (isVisible(clipPanel)) clipPanel.refresh();
+        refreshClipChip();
+    }
+
+    private static boolean acceptsImage(MixedClips.Item item) {
+        return svc != null && ClipImages.accepts(svc.getCurrentInputEditorInfo(), ClipImages.mime(item.uri()));
+    }
+
     private static void refreshClipChip() {
         if (tbChip == null || svc == null) return;
-        String text = null;
-        boolean sensitive = false;
-        try {
-            android.content.ClipData cd = clipMgr == null ? null : clipMgr.getPrimaryClip();
-            if (cd != null && cd.getItemCount() > 0) {
-                CharSequence cs = cd.getItemAt(0).coerceToText(svc);
-                if (cs != null && cs.length() > 0) text = cs.toString();
-                android.content.ClipDescription d = cd.getDescription();
-                if (d != null && android.os.Build.VERSION.SDK_INT >= 24 && d.getExtras() != null)
-                    sensitive = d.getExtras().getBoolean("android.content.extra.IS_SENSITIVE", false);
+        MixedClips.Item image = null;
+        List<MixedClips.Item> entries = MixedClips.items(svc);
+        if (!sensitiveClip && !entries.isEmpty()) {
+            MixedClips.Item first = entries.get(0);
+            if (first.image && (primaryTime > 0 || first.fromFolder)
+                    && first.time >= primaryTime && acceptsImage(first)) image = first;
+        }
+        boolean show = opt("tb_clipchip") && opt("tb_clip") && !isVisible(tbFix)
+                && (image != null || (latestClip != null && !latestClip.isEmpty()));
+        if (image != chipImage || image == null) tbChip.setCompoundDrawables(null, null, null, null);
+        MixedClips.Item previous = chipImage;
+        chipImage = image;
+        if (show && image != null) {
+            tbChip.setText("붙여넣기");
+            if (previous != image || tbChip.getCompoundDrawables()[0] == null) {
+                final MixedClips.Item request = image;
+                MixedClips.preview(svc, image, bitmap -> {
+                    if (bitmap == null || request != chipImage) return;
+                    android.graphics.drawable.BitmapDrawable d = new android.graphics.drawable.BitmapDrawable(svc.getResources(), bitmap);
+                    d.setBounds(0, 0, dp(20), dp(20));
+                    tbChip.setCompoundDrawablePadding(dp(3));
+                    tbChip.setCompoundDrawables(d, null, null, null);
+                });
             }
-        } catch (Throwable ignored) {}
-        latestClip = text;
-        boolean show = text != null && opt("tb_clipchip") && opt("tb_clip") && !(tbFix != null && tbFix.getVisibility() == View.VISIBLE);
-        if (show) {
-            String one = text.replace('\n', ' ').replace('\r', ' ').replace('\t', ' ').trim();
-            if (one.isEmpty()) one = "␣";
-            int n = Math.min(one.length(), one.offsetByCodePoints(0, Math.min(5, one.codePointCount(0, one.length()))));
-            String label = sensitive ? "•••••" : one.substring(0, n);   // 앞 5자만
-            tbChip.setText(label);
+        } else if (show) {
+            String one = latestClip.replace('\n', ' ').replace('\r', ' ').trim();
+            int end = one.offsetByCodePoints(0, Math.min(5, one.codePointCount(0, one.length())));
+            tbChip.setText(sensitiveClip ? "•••••" : one.isEmpty() ? "␣" : one.substring(0, end));
         }
         tbChip.setVisibility(show ? View.VISIBLE : View.GONE);
     }
 
-    private static void pasteLatestClip() {
-        refreshClipChip();
-        final String text = latestClip;
-        if (text == null) return;
+    private static void pasteClipItem(MixedClips.Item item) {
+        if (item.image && !acceptsImage(item)) return;
+        finishComposing();
+        if (item.image && !ClipImages.paste(svc, item.uri())) {
+            android.widget.Toast.makeText(svc, "이 입력칸에서 이미지를 받지 못했어요", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!item.image) call(mTypeText, item.value);
         closeTools();
-        cjFinish();
-        call(mTypeText, text);
+    }
+
+    private static void pasteLatestClip() {
+        if (chipImage != null) pasteClipItem(chipImage);
+        else if (latestClip != null) pasteClipItem(new MixedClips.Item(latestClip, false, primaryTime));
     }
 
     /** 툴바 마이크: jump straight to the voice-typing keyboard (Google 음성 입력) without the picker. */
@@ -931,28 +997,14 @@ public final class Ext {
         if (be != lastBottom) { lastBottom = be; if (cjPanel != null) { updateCjPadding(); cjPanel.requestLayout(); } }
     }
 
-    /** Clipboard screen: hide its "가" (back to keyboard) key - the toolbar icon closes it instead. */
-    private static void hideClipBackKey() {
-        try {
-            if (!"CLIP".equals(layerName())) return;
-            ArrayList<?> kvs = (ArrayList<?>) fKeyViews.get(svc);
-            Method gk = method(Class.forName("com.thock.keyboard.KeyboardService$KeyView"), "getKey");
-            for (Object kv : kvs) {
-                Object key = gk.invoke(kv);
-                Object type = key.getClass().getMethod("getType").invoke(key);
-                if ("SYMBOLS".equals(((Enum<?>) type).name())) ((View) mGetFrame.invoke(kv)).setVisibility(View.GONE);
-            }
-        } catch (Throwable t) { android.util.Log.w("ThockExt", "hideClipBackKey", t); }
-    }
-
-    private static boolean clipOpen() { return "CLIP".equals(layerName()); }
+    private static boolean clipOpen() { return isVisible(clipPanel); }
     private static boolean editOpen() { return isVisible(editPanel); }
     private static boolean msgOpen() { return isVisible(phrasePanel) || isVisible(phraseEditPanel); }
 
     /** Close every tool window (edit / phrases / clipboard) and go back to the keys. */
     private static void closeTools() {
         hidePanels();
-        if (clipOpen()) call(method(svc.getClass(), "toggleSymbols"));
+        if ("CLIP".equals(layerName())) call(method(svc.getClass(), "toggleSymbols"));
         updateToolbar();
     }
 
@@ -966,7 +1018,16 @@ public final class Ext {
     private static void onToolClip() {
         boolean was = clipOpen();
         closeTools();
-        if (!was) { finishComposing(); call(mOpenClipboard); }
+        if (!was && clipPanel != null) {
+            finishComposing();
+            int height = rootRef.getHeight() > 0 ? rootRef.getHeight() : dp(270);
+            ViewGroup.LayoutParams lp = clipPanel.getLayoutParams();
+            lp.height = height;
+            clipPanel.setLayoutParams(lp);
+            clipPanel.setPadding(dp(4), 0, dp(4), rootRef.getPaddingBottom() + dp(bottomExtra()));
+            clipPanel.open();
+            clipPanel.setVisibility(View.VISIBLE);
+        }
         updateToolbar();
     }
 
@@ -1027,6 +1088,7 @@ public final class Ext {
     }
 
     private static void hidePanels() {
+        if (clipPanel != null) clipPanel.setVisibility(View.GONE);
         if (editPanel != null) editPanel.setVisibility(View.GONE);
         if (phrasePanel != null) phrasePanel.setVisibility(View.GONE);
         if (phraseEditPanel != null) phraseEditPanel.setVisibility(View.GONE);
@@ -1036,17 +1098,6 @@ public final class Ext {
         pendingDeleteIdx = -1;
         updateToolbar();
     }
-
-    private static void openClips() {
-        hidePanels();
-        if ("CLIP".equals(layerName())) {
-            call(method(svc.getClass(), "toggleSymbols")); // second tap = back to the keyboard
-        } else {
-            cjFinish();
-            call(mOpenClipboard);
-        }
-    }
-
 
     // ================================================================ 이모지 (삼성 키보드처럼: 위 분류 줄 고정, 이어진 격자, 검색)
     private static View emojiPanel, emojiSearchBar;
@@ -1800,13 +1851,16 @@ public final class Ext {
                 updateCj();
                 trainSync();
                 updateToolbar();
-                if ("CLIP".equals(layerName())) H.post(Ext::hideClipBackKey); // runs after renderRows finished
+                if ("CLIP".equals(layerName())) H.post(() -> {
+                    if (svc == s && "CLIP".equals(layerName())) onToolClip();
+                });
             }
         } catch (Throwable t) { android.util.Log.e("ThockExt", "onRender", t); }
     }
 
     /** Hook: start of KeyboardService.onFinishInput(). */
     public static void onFinish(InputMethodService s) {
+        if (clipPanel != null) clipPanel.setVisibility(View.GONE);
         try { if (emojiSearch) exitEmojiSearch(false); if (emojiPanel != null) emojiPanel.setVisibility(View.GONE); } catch (Throwable ignored) {}
         try { Typo.reset(); Spell.reset(spellHost); Typo.flush(s); Calib.settle(s, true); } catch (Throwable ignored) {}
         cj.reset();

@@ -994,14 +994,30 @@ public final class SettingsUi {
     private View pageClip() {
         LinearLayout b = scaffold("클립보드", null, true);
         LinearLayout c = card(b, null);
-        switchRow(c, "복사한 글 기록", "이 키보드를 쓰는 동안 복사한 글을 최근 30개까지 저장해요", prefs.getClipboard(), prefs::setClipboard);
-        int n = 0;
-        try { n = new ClipHistory(a).all().size(); } catch (Throwable ignored) {}
+        switchRow(c, "클립보드 기록", "복사한 글과 연결한 폴더의 새 이미지를 최근 30개까지 저장해요",
+                prefs.getClipboard(), on -> {
+                    if (on) ScreenshotFolder.resetScanWindow(a);
+                    prefs.setClipboard(on);
+                });
+        divider(c);
+        String folder = ScreenshotFolder.getFolderLabel(a);
+        Runnable refreshFolder = () -> {
+            if ("clip".equals(current()) && b.isAttachedToWindow()) show("clip", false);
+        };
+        navRow(c, LineIcon.CLIPBOARD, folder == null ? "스크린샷 폴더 선택" : "스크린샷 폴더 변경",
+                folder, () -> ScreenshotFolder.choose(a, refreshFolder));
+        if (folder != null) {
+            b.addView(ghostBtn("스크린샷 폴더 연결 해제", text, () -> {
+                ScreenshotFolder.disconnect(a);
+                refreshFolder.run();
+            }), mlp(-1, -2, 0, 10, 0, 0));
+        }
         note(b, "키보드 위 📋 클립 버튼이나 !#1 키를 길게 누르면 기록이 열려요. 비밀번호처럼 '민감'으로 표시된 복사는 저장하지 않아요.");
-        final int count = n;
-        TextView clr = ghostBtn("복사 기록 모두 지우기" + (count > 0 ? " (" + count + "개)" : ""), Color.parseColor("#E5484D"), () -> {
-            try { new ClipHistory(a).clear(); } catch (Throwable ignored) {}
-            Toast.makeText(a, "복사 기록을 지웠어요", Toast.LENGTH_SHORT).show();
+        int count = MixedClips.items(a).size();
+        TextView clr = ghostBtn("클립보드 기록 모두 지우기" + (count > 0 ? " (" + count + "개)" : ""), Color.parseColor("#E5484D"), () -> {
+            ScreenshotFolder.resetScanWindow(a);
+            MixedClips.clear(a);
+            Toast.makeText(a, "클립보드 기록을 지웠어요", Toast.LENGTH_SHORT).show();
             show("clip", false);
         });
         b.addView(clr, mlp(-1, -2, 0, 20, 0, 0));

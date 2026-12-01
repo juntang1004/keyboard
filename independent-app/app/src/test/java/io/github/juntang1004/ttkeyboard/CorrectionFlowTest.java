@@ -172,7 +172,7 @@ public class CorrectionFlowTest {
         assertEquals("가나다라\n", field.getText().toString());
     }
 
-    @Test public void spellingIsSuggestedOnBoundaryAndUndoDisablesOnlyThatSpellingRule() {
+    @Test public void spellingIsSuggestedOnBoundaryAndRemainsAvailableAfterUndo() {
         TypingOptions.setSuggestions(service,false);
         open(InputType.TYPE_CLASS_TEXT,0);
         type("ㄷㅗㅣㅇㅛ");
@@ -184,7 +184,12 @@ public class CorrectionFlowTest {
         assertEquals("돼요 ", field.getText().toString());
         service.onKey("@backspace");
         assertEquals("되요 ", field.getText().toString());
-        assertFalse(SpellBook.enabled(service,"되요"));
+        assertTrue(SpellBook.enabled(service,"되요"));
+        assertEquals(1, SpellBook.stats(service,"되요").undone);
+        type("ㄷㅗㅣㅇㅛ");
+        service.onKey("@space");
+        assertEquals("되요 되요 ", field.getText().toString());
+        assertEquals("돼요", ((TextView)suggestion(panel)).getText().toString());
     }
 
     @Test public void typoRuleWinsWhenSpellingMatchesSameWord() {

@@ -158,7 +158,7 @@ public final class TouchCalibrationActivity extends Activity {
     }
 
     private void home() {
-        header("터치 범위 자동 학습·수동 보정", R.drawable.tt_art_touch);
+        header("터치 범위 자동 학습·수동 보정", R.drawable.ic_touch);
         LinearLayout controls = card();
         Switch enable = new Switch(this);
         enable.setText("터치 보정 사용");
@@ -293,7 +293,7 @@ public final class TouchCalibrationActivity extends Activity {
     }
 
     private void detail() {
-        header("터치 범위 상세 설정", R.drawable.tt_art_touch);
+        header("터치 범위 상세 설정", R.drawable.ic_touch);
         languageChooser();
         TouchHistory.Snapshot data = snapshot();
         LinearLayout map = card();
@@ -412,8 +412,8 @@ public final class TouchCalibrationActivity extends Activity {
         heading.setGravity(Gravity.CENTER_VERTICAL);
         heading.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         android.graphics.drawable.Drawable art = getDrawable(icon).mutate();
-        if (icon != R.drawable.tt_art_touch) art.setTint(accent);
-        art.setBounds(0, 0, dp(26), dp(26));
+        art.setTint(accent);
+        art.setBounds(0, 0, dp(24), dp(24));
         heading.setCompoundDrawablePadding(dp(8));
         heading.setCompoundDrawables(null, null, art, null);
     }

@@ -276,13 +276,13 @@ public final class SpellBook {
         edit.putInt(monthKey, p.getInt(monthKey, 0) + 1).apply();
     }
 
-    /** The user reverted an accepted correction: count it and switch its rules off until re-enabled. */
+    /** Dorok Spell.undo reverts this edit. The user's switches and older disable marks survive it. */
     public static void undone(Context context, Match match) {
         if (match == null) return;
         SharedPreferences p = prefs(context);
         SharedPreferences.Editor edit = p.edit();
         for (String id : match.ruleIds) {
-            edit.putInt(UNDONE + id, p.getInt(UNDONE + id, 0) + 1).putBoolean(OFF + id, true).putBoolean(AUTO + id, true);
+            edit.putInt(UNDONE + id, p.getInt(UNDONE + id, 0) + 1);
         }
         edit.apply();
     }

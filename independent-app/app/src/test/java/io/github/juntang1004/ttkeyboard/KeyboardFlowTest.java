@@ -487,7 +487,13 @@ public class KeyboardFlowTest {
         panel.setPrivateField(false);
         panel.setSuggestion("되게");
         measurePanel(panel, 1080, 2153);
-        assertNotNull(findKey(panel, "교정 제안 적용"));
+        View chip = findKey(panel, "교정 제안 적용");
+        assertNotNull(chip);
+        Rect area = new Rect();
+        chip.getDrawingRect(area);
+        panel.offsetDescendantRectToMyCoords(chip, area);
+        assertEquals(panel.getWidth() / 2, area.centerX(), 2);
+        assertNull(findKey(panel, "교정 제안 닫기"));
         writePng(dir, "keyboard-suggestion.png", panel);
         panel.setSuggestion(null);
         panel.show(EditorPolicy.Page.ENGLISH, false, false, "↵", false);

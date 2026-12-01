@@ -1,0 +1,44 @@
+<resources>
+    <string name="tt_gallery_features">기능</string>
+    <string name="tt_gallery_keys">전용 키</string>
+    <item type="id" name="tt_gallery_button"/>
+    <item type="id" name="tt_gallery_viewport"/>
+    <item type="id" name="tt_gallery_feature_grid"/>
+    <item type="id" name="tt_gallery_key_grid"/>
+
+    <!-- Each drawable is immediately followed by the name shown in its card. -->
+    <array name="tt_feature_icon_legend">
+        <item>@drawable/ic_keyboard</item><item>자판</item>
+        <item>@drawable/ic_height</item><item>자판 높이</item>
+        <item>@drawable/ic_number_row</item><item>숫자줄</item>
+        <item>@drawable/ic_test</item><item>입력 시험</item>
+        <item>@drawable/ic_theme</item><item>테마</item>
+        <item>@drawable/ic_switch</item><item>키보드 전환</item>
+        <item>@drawable/ic_controls</item><item>설정</item>
+        <item>@drawable/ic_info</item><item>정보</item>
+        <item>@drawable/ic_previous</item><item>이전 위치</item>
+        <item>@drawable/ic_next</item><item>다음 위치</item>
+        <item>@drawable/ic_gesture</item><item>커서 제스처</item>
+        <item>@drawable/ic_touch</item><item>터치 보정</item>
+        <item>@drawable/ic_sound</item><item>소리</item>
+        <item>@drawable/ic_vibration</item><item>진동</item>
+        <item>@drawable/ic_voice</item><item>음성 입력</item>
+        <item>@drawable/ic_robot</item><item>입력 학습</item>
+        <item>@drawable/ic_suggestion</item><item>오타 제안</item>
+        <item>@drawable/ic_spelling</item><item>맞춤법</item>
+        <item>@drawable/ic_statistics</item><item>교정 통계</item>
+        <item>@drawable/ic_sketch</item><item>스케치</item>
+        <item>@drawable/ic_clipboard</item><item>클립보드</item>
+        <item>@drawable/ic_phrase</item><item>자주 쓰는 문구</item>
+        <item>@drawable/ic_emoji</item><item>이모지</item>
+        <item>@drawable/ic_privacy</item><item>개인정보 보호</item>
+    </array>
+    <array name="tt_key_icon_legend">
+        <item>@drawable/ic_key_shift</item><item>Shift</item>
+        <item>@drawable/ic_key_shift_on</item><item>Shift 켜짐</item>
+        <item>@drawable/ic_key_caps</item><item>Caps Lock</item>
+        <item>@drawable/ic_key_delete</item><item>지우기</item>
+        <item>@drawable/ic_key_space</item><item>공백</item>
+        <item>@drawable/ic_key_return</item><item>엔터</item>
+    </array>
+</resources>

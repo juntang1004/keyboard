@@ -21,7 +21,7 @@
     <string name="tt_spell_group">맞춤법</string>
     <string name="tt_spell_toggle">맞춤법 제안</string>
     <string name="tt_spell_toggle_body">키보드 위 제안을 누르면 바른 표기로 바꿉니다.</string>
-    <string name="tt_spell_auto_off">되돌리기로 자동 해제됨</string>
+    <string name="tt_spell_auto_off">이전 버전에서 꺼짐</string>
     <string name="tt_spelling_title">맞춤법 목록</string>
     <string name="tt_spell_count">%1$d개 · 꺼진 항목 %2$d개</string>
     <string name="tt_local_hint">학습한 오타와 직접 등록한 규칙은 이 기기에 저장합니다.</string>

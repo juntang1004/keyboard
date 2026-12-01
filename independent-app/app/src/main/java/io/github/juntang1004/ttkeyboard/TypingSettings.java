@@ -28,13 +28,12 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeSet;
 
 import static io.github.juntang1004.ttkeyboard.CorrectionSettingsActivity.Screen;
+import io.github.juntang1004.ttkeyboard.CorrectionListStats.Usage;
 
 /** Settings sections for suggestions, correction rules and touch calibration. */
 final class TypingSettings {
@@ -42,12 +41,13 @@ final class TypingSettings {
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 
     private final Activity activity;
-    private final int surface, ink, muted, accent, border;
+    private final int surface, ink, muted, accent, border, soft;
     private Screen screen;
     private LinearLayout ruleList, excludedList;
-    private EditText search;
+    private EditText search, inlineFrom, inlineTo;
     private TextView ruleCount, monthRate, learnedDetail, ruleDetail, spellingDetail;
-    private Button addRule, excludedButton, categoryButton, sortButton, enableAll;
+    private Button addRule, excludedButton, enableAll;
+    private final List<Button> sortChips = new ArrayList<>(), filterChips = new ArrayList<>();
     private String query = "", category = "";
     private boolean offOnly, excludedOpen;
     private int sort, limit = 24;
@@ -61,6 +61,7 @@ final class TypingSettings {
         muted = contrast ? Color.WHITE : dark ? 0xffc7c1d2 : 0xff605b6c;
         accent = contrast ? 0xffffe184 : dark ? 0xffc4b8ff : 0xff5342be;
         border = contrast ? Color.WHITE : dark ? 0xff565060 : 0xffd7d3df;
+        soft = contrast ? Color.BLACK : dark ? 0xff342d45 : 0xffefebfa;
     }
 
     void addTo(LinearLayout page) {
@@ -68,7 +69,7 @@ final class TypingSettings {
         entry(entries, R.id.tt_correction_entry, R.drawable.ic_suggestion, R.string.tt_correct_title,
                 activity.getString(R.string.tt_correct_entry_body), () -> open(Screen.OVERVIEW));
         divider(entries);
-        entry(entries, R.id.tt_touch_calibrate_button, R.drawable.tt_art_touch, R.string.tt_touch_entry_title,
+        entry(entries, R.id.tt_touch_calibrate_button, R.drawable.ic_touch, R.string.tt_touch_entry_title,
                 activity.getString(R.string.tt_touch_entry_body),
                 () -> activity.startActivity(new Intent(activity, TouchCalibrationActivity.class)));
     }
@@ -95,59 +96,145 @@ final class TypingSettings {
             addOverview(page);
             return;
         }
-        int hint = screen == Screen.LEARNED ? R.string.tt_learned_hint
-                : screen == Screen.RULES ? R.string.tt_typing_rules_hint : R.string.tt_spell_hint;
-        page.addView(note(activity.getString(hint)), params(5, 0, 0, 10));
-        if (screen == Screen.RULES) {
-            LinearLayout options = card(page);
-            option(options, R.id.tt_personal_switch, R.string.tt_personal_toggle,
-                    R.string.tt_personal_toggle_body, R.drawable.ic_robot, TypingOptions.personalRulesEnabled(activity),
-                    (b, on) -> TypingOptions.setPersonalRulesEnabled(activity, on));
-        }
-        LinearLayout filters = card(page);
-        search = field(R.id.tt_correct_search, R.string.tt_search_hint, null);
-        filters.addView(search, params(3, 0, 0, 2));
-        if (screen == Screen.RULES || screen == Screen.SPELLING) {
-            if (screen == Screen.SPELLING) addSpellingFilters(filters);
-            sortButton = action(filters, R.id.tt_correct_sort, R.string.tt_typing_rules_title, this::chooseSort);
-            monthRate = note("");
-            filters.addView(monthRate, params(4, 0, 0, 8));
-        }
-        if (screen == Screen.RULES) {
-            addRule = action(filters, R.id.tt_rule_add_button, R.string.tt_typing_add, () -> showRuleDialog(null));
+        int hint = screen == Screen.LEARNED ? R.string.tt_learned_guidance
+                : screen == Screen.RULES ? R.string.tt_rules_guidance : R.string.tt_spell_guidance;
+        page.addView(note(activity.getString(hint)), params(4, 0, 0, 5));
+        if (screen != Screen.LEARNED) addMonthCard(page);
+        if (screen == Screen.RULES) addInlineRule(page);
+        if (screen != Screen.RULES) {
+            LinearLayout controls = card(page);
+            addSearch(controls);
+            if (screen == Screen.LEARNED) {
+                LinearLayout actions = flow(controls, 350);
+                localAction(actions, R.id.tt_clear_singles, R.string.tt_remove_singles, () -> clearLearned(true));
+                localAction(actions, R.id.tt_clear_learned, R.string.tt_remove_all, () -> clearLearned(false));
+            } else addSpellingFilters(controls);
         }
         ruleCount = text("", 14, muted, true);
+        ruleCount.setId(R.id.tt_list_count);
         ruleCount.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         page.addView(ruleCount, params(16, 2, 0, 0));
-        ruleList = card(page);
+        if (screen != Screen.LEARNED) addSortChips(page);
+        LinearLayout listCard = card(page);
+        if (screen == Screen.RULES) addSearch(listCard);
+        ruleList = column();
         ruleList.setId(screen == Screen.RULES ? R.id.tt_rule_list : R.id.tt_correct_results);
+        listCard.addView(ruleList, params(0, 0, 0, 0));
         if (screen == Screen.LEARNED) {
+            page.addView(note(activity.getString(R.string.tt_learned_footer)), params(12, 2, 2, 1));
             LinearLayout manage = card(page);
             excludedButton = action(manage, R.id.tt_correct_excluded, R.string.tt_excluded, () -> {
                 excludedOpen = !excludedOpen;
                 renderExcluded();
             });
-            excludedList = new LinearLayout(activity);
-            excludedList.setOrientation(LinearLayout.VERTICAL);
+            excludedList = column();
             manage.addView(excludedList);
-            divider(manage);
-            action(manage, R.id.tt_clear_singles, R.string.tt_clear_singles, () -> clearLearned(true));
-            action(manage, R.id.tt_clear_learned, R.string.tt_clear_learned, () -> clearLearned(false));
         } else {
+            int info = screen == Screen.RULES ? R.string.tt_rules_footer : R.string.tt_spell_footer;
+            page.addView(note(activity.getString(info)), params(14, 2, 2, 3));
             LinearLayout manage = card(page);
-            if (screen == Screen.SPELLING) enableAll = action(manage, R.id.tt_correct_enable_all,
-                    R.string.tt_enable_all, () -> confirm(activity.getString(R.string.tt_enable_confirm),
-                    R.string.tt_spell_enable_all_action, () -> SpellBook.enableAll(activity)));
+            if (screen == Screen.RULES) {
+                option(manage, R.id.tt_personal_switch, R.string.tt_personal_toggle,
+                        R.string.tt_personal_toggle_body, R.drawable.ic_robot, TypingOptions.personalRulesEnabled(activity),
+                        (b, on) -> TypingOptions.setPersonalRulesEnabled(activity, on));
+                divider(manage);
+            }
             action(manage, R.id.tt_correct_clear_hits, R.string.tt_clear_usage,
                     () -> confirm(activity.getString(R.string.tt_clear_usage_confirm), R.string.tt_typing_delete,
                             this::clearUsage));
         }
+    }
+
+    void addSpellFooter(LinearLayout shell) {
+        LinearLayout footer = column();
+        footer.setPadding(dp(16), dp(3), dp(16), dp(5));
+        footer.setBackgroundColor(surface);
+        divider(footer);
+        enableAll = action(footer, R.id.tt_correct_enable_all, R.string.tt_enable_all,
+                () -> confirm(activity.getString(R.string.tt_enable_confirm), R.string.tt_spell_enable_all_action,
+                        () -> SpellBook.enableAll(activity)));
+        enableAll.setGravity(Gravity.CENTER);
+        shell.addView(footer);
+    }
+
+    private void addMonthCard(LinearLayout page) {
+        LinearLayout summary = column();
+        summary.setPadding(dp(14), dp(10), dp(14), dp(10));
+        summary.setBackground(round(soft, 14, border, 1));
+        summary.addView(text(activity.getString(R.string.tt_month_header), 13, muted, false));
+        monthRate = text("", 16, accent, true);
+        monthRate.setId(R.id.tt_month_rate);
+        summary.addView(monthRate, params(2, 0, 0, 0));
+        page.addView(summary, params(10, 0, 0, 0));
+    }
+
+    private LinearLayout column() {
+        LinearLayout group = new LinearLayout(activity);
+        group.setOrientation(LinearLayout.VERTICAL);
+        return group;
+    }
+
+    private LinearLayout flow(LinearLayout parent, int minWidth) {
+        LinearLayout line = new LinearLayout(activity);
+        boolean narrow = activity.getResources().getConfiguration().screenWidthDp < minWidth
+                || activity.getResources().getConfiguration().fontScale > 1.32f;
+        line.setOrientation(narrow ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        parent.addView(line, params(0, 0, 0, 0));
+        return line;
+    }
+
+    private void flowCell(LinearLayout line, View child, boolean weighted) {
+        boolean stack = line.getOrientation() == LinearLayout.VERTICAL;
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(stack ? MATCH : weighted ? 0 : WRAP, WRAP,
+                !stack && weighted ? 1f : 0f);
+        if (line.getChildCount() > 0 && !stack) lp.setMarginStart(dp(4));
+        line.addView(child, lp);
+    }
+
+    private Button localAction(LinearLayout line, int id, int title, Runnable clicked) {
+        Button button = button(title, accent);
+        button.setId(id);
+        button.setPadding(dp(6), 0, dp(6), 0);
+        button.setMinWidth(dp(48));
+        button.setOnClickListener(v -> clicked.run());
+        flowCell(line, button, false);
+        return button;
+    }
+
+    private void addInlineRule(LinearLayout page) {
+        LinearLayout box = card(page);
+        LinearLayout row = flow(box, 340);
+        inlineFrom = field(R.id.tt_inline_from, R.string.tt_rule_source, null);
+        inlineTo = field(R.id.tt_inline_to, R.string.tt_rule_target, null);
+        flowCell(row, inlineFrom, true);
+        flowCell(row, inlineTo, true);
+        addRule = localAction(row, R.id.tt_rule_add_button, R.string.tt_rule_register, () -> {
+            TypingOptions.Result result = TypingOptions.addRule(activity,
+                    inlineFrom.getText().toString(), inlineTo.getText().toString());
+            if (!result.ok()) {
+                showError(result, inlineFrom, inlineTo);
+                return;
+            }
+            inlineFrom.setText("");
+            inlineTo.setText("");
+            refresh();
+            Toast.makeText(activity, R.string.tt_typing_saved, Toast.LENGTH_SHORT).show();
+        });
+        addRule.setTextColor(surface);
+        addRule.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44555555),
+                round(accent, 12, 0, 0), null));
+    }
+
+    private void addSearch(LinearLayout box) {
+        search = field(R.id.tt_correct_search, R.string.tt_query_hint, null);
+        box.addView(search, params(2, 0, 0, 2));
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
                 query = s.toString().trim();
                 limit = 24;
-                refresh();
+                if (ruleList != null) refresh();
             }
             @Override public void afterTextChanged(Editable s) {}
         });
@@ -161,12 +248,24 @@ final class TypingSettings {
         state.putInt("limit", limit);
     }
 
-    String searchQuery() {
-        return search == null ? "" : search.getText().toString();
+    static final class Draft {
+        final String search, from, to;
+        Draft(EditText search, EditText from, EditText to) {
+            this.search = value(search); this.from = value(from); this.to = value(to);
+        }
+        private static String value(EditText field) { return field == null ? "" : field.getText().toString(); }
     }
 
-    void restoreQuery(String retained) {
-        if (search != null && !retained.isEmpty()) search.setText(retained);
+    Draft retainDraft() { return new Draft(search, inlineFrom, inlineTo); }
+
+    void restoreDraft(Object retained) {
+        if (!(retained instanceof Draft)) return;
+        Draft draft = (Draft) retained;
+        if (search != null && !draft.search.isEmpty()) search.setText(draft.search);
+        if (inlineFrom != null) {
+            inlineFrom.setText(draft.from);
+            inlineTo.setText(draft.to);
+        }
     }
 
     private void addOverview(LinearLayout page) {
@@ -180,19 +279,19 @@ final class TypingSettings {
                 (b, on) -> TypingOptions.setAutoCorrect(activity, on));
         divider(actions);
         option(actions, R.id.tt_retype_switch, R.string.tt_correct_retype,
-                R.string.tt_correct_retype_body, R.drawable.tt_art_learned, LearnedTypos.enabled(activity),
+                R.string.tt_correct_retype_body, R.drawable.ic_robot, LearnedTypos.enabled(activity),
                 (b, on) -> LearnedTypos.setEnabled(activity, on));
         LinearLayout my = group(page, R.string.tt_correct_my);
-        learnedDetail = entry(my, R.id.tt_learned_entry, R.drawable.tt_art_learned, R.string.tt_learned_title,
+        learnedDetail = entry(my, R.id.tt_learned_entry, R.drawable.ic_robot, R.string.tt_learned_title,
                 "", () -> open(Screen.LEARNED));
         divider(my);
-        ruleDetail = entry(my, R.id.tt_rules_entry, R.drawable.tt_art_rules, R.string.tt_rules_manage_title,
+        ruleDetail = entry(my, R.id.tt_rules_entry, R.drawable.ic_switch, R.string.tt_rules_manage_title,
                 "", () -> open(Screen.RULES));
         LinearLayout spell = group(page, R.string.tt_spell_group);
         option(spell, R.id.tt_spelling_switch, R.string.tt_spell_toggle, R.string.tt_spell_toggle_body,
                 R.drawable.ic_spelling, SpellBook.active(activity), (b, on) -> SpellBook.setActive(activity, on));
         divider(spell);
-        spellingDetail = entry(spell, R.id.tt_spelling_entry, R.drawable.tt_art_spelling, R.string.tt_spelling_title,
+        spellingDetail = entry(spell, R.id.tt_spelling_entry, R.drawable.ic_spelling, R.string.tt_spelling_title,
                 "", () -> open(Screen.SPELLING));
         page.addView(note(activity.getString(R.string.tt_local_hint)), params(16, 2, 2, 0));
     }
@@ -211,7 +310,7 @@ final class TypingSettings {
             return;
         }
         ruleList.removeAllViews();
-        if (sortButton != null) sortButton.setText(activity.getString(R.string.tt_sort, sortChoices()[sort]));
+        updateChips();
         if (screen == Screen.LEARNED) renderLearned();
         if (screen == Screen.RULES) renderRules();
         if (screen == Screen.SPELLING) renderSpelling();
@@ -235,36 +334,46 @@ final class TypingSettings {
     }
 
     private void renderLearned() {
-        List<LearnedTypos.Candidate> all = LearnedTypos.list(activity, LearnedTypos.Order.COUNT);
+        List<LearnedTypos.Candidate> all = new ArrayList<>(LearnedTypos.list(activity, LearnedTypos.Order.COUNT));
+        // SettingsUi.fillLearned orders equal counts by the original (typo, replacement) pair.
+        all.sort((a, b) -> {
+            int byCount = Integer.compare(b.count, a.count);
+            if (byCount != 0) return byCount;
+            int bySource = a.from.compareTo(b.from);
+            return bySource != 0 ? bySource : a.to.compareTo(b.to);
+        });
         int found = 0;
         for (LearnedTypos.Candidate candidate : all) {
             if (!matches(candidate.from, candidate.to)) continue;
             if (++found > limit) continue;
-            String pair = pair(candidate.from, candidate.to);
-            entry(ruleList, View.NO_ID, R.drawable.tt_art_learned, pair,
-                    activity.getString(R.string.tt_learned_times, candidate.count), () -> learnedActions(candidate));
+            if (found > 1) divider(ruleList);
+            LinearLayout row = column();
+            row.setPadding(0, dp(7), 0, dp(2));
+            LinearLayout heading = flow(row, 300);
+            String description = pair(candidate.from, candidate.to);
+            flowCell(heading, text(description, 17, ink, true), true);
+            flowCell(heading, note(activity.getString(R.string.tt_learn_times_new, candidate.count)), false);
+            LinearLayout actions = flow(row, 350);
+            actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+            Button del = localAction(actions, R.id.tt_learn_delete, R.string.tt_typing_delete, () ->
+                    confirm(activity.getString(R.string.tt_row_delete_confirm, description),
+                    R.string.tt_typing_delete, () -> LearnedTypos.delete(activity, candidate.from, candidate.to)));
+            Button ignore = localAction(actions, R.id.tt_learn_ignore, R.string.tt_learn_ignore_text, () -> {
+                LearnedTypos.exclude(activity, candidate.from);
+                refresh();
+            });
+            Button promote = localAction(actions, R.id.tt_learn_register, R.string.tt_learn_promote, () -> {
+                if (!LearnedTypos.register(activity, candidate.from, candidate.to).ok())
+                    Toast.makeText(activity, R.string.tt_apply_failed, Toast.LENGTH_LONG).show();
+                refresh();
+            });
+            for (Button choice : new Button[]{del, ignore, promote}) choice.setContentDescription(
+                    activity.getString(R.string.tt_learn_action_desc, description, choice.getText()));
+            del.setTextColor(muted);
+            ruleList.addView(row);
         }
         finishList(all.size(), found, R.string.tt_learned_none);
         renderExcluded();
-    }
-
-    private void learnedActions(LearnedTypos.Candidate candidate) {
-        String from = candidate.from, to = candidate.to;
-        new AlertDialog.Builder(activity).setTitle(pair(from, to)).setItems(new String[]{
-                activity.getString(R.string.tt_promote), activity.getString(R.string.tt_exclude),
-                activity.getString(R.string.tt_typing_delete)}, (dialog, which) -> {
-            if (which == 0) {
-                if (!LearnedTypos.register(activity, from, to).ok())
-                    Toast.makeText(activity, R.string.tt_apply_failed, Toast.LENGTH_LONG).show();
-            } else if (which == 1) {
-                LearnedTypos.exclude(activity, from);
-            } else {
-                confirm(activity.getString(R.string.tt_row_delete_confirm, pair(from, to)),
-                        R.string.tt_typing_delete, () -> LearnedTypos.delete(activity, from, to));
-                return;
-            }
-            refresh();
-        }).setNegativeButton(android.R.string.cancel, null).show();
     }
 
     private void renderExcluded() {
@@ -294,7 +403,8 @@ final class TypingSettings {
     }
 
     private void finishList(int total, int found, int emptyText) {
-        ruleCount.setText(activity.getString(R.string.tt_results_count, total, found));
+        ruleCount.setText(total == found ? activity.getString(R.string.tt_list_total, total)
+                : activity.getString(R.string.tt_list_search_count, total, found));
         if (found == 0) ruleList.addView(note(activity.getString(total == 0 ? emptyText : R.string.tt_match_none)),
                 params(10, 2, 2, 10));
         if (found > limit) action(ruleList, R.id.tt_correct_more, R.string.tt_more, () -> {
@@ -303,61 +413,86 @@ final class TypingSettings {
         });
     }
 
-    private static final class Usage {
-        final int recent, total;
-        final long last;
-        Usage(int recent, int total, long last) {
-            this.recent = recent;
-            this.total = total;
-            this.last = last;
-        }
-    }
-
     private static final Usage UNUSED = new Usage(0, 0, 0);
 
-    private int compare(Usage a, Usage b, String left, String right) {
-        int order = 0;
-        switch (sort) {
-            case 0: order = Integer.compare(b.recent, a.recent); break;
-            case 1: order = Integer.compare(a.recent, b.recent); break;
-            case 2: order = Integer.compare(b.total, a.total); break;
-            case 3: order = Integer.compare(a.total, b.total); break;
-            case 4: order = Long.compare(a.last, b.last); break;
+    private LinearLayout chipStrip(LinearLayout parent) {
+        android.widget.HorizontalScrollView scroller = new android.widget.HorizontalScrollView(activity);
+        scroller.setHorizontalScrollBarEnabled(false);
+        LinearLayout strip = new LinearLayout(activity);
+        strip.setGravity(Gravity.CENTER_VERTICAL);
+        scroller.addView(strip);
+        parent.addView(scroller, params(2, 0, 0, 2));
+        return strip;
+    }
+
+    private Button chip(LinearLayout strip, int id, CharSequence label, Runnable click) {
+        Button chip = button(android.R.string.ok, muted);
+        chip.setId(id);
+        chip.setText(label);
+        chip.setTextSize(13);
+        chip.setMinWidth(0);
+        chip.setMinimumWidth(dp(48));
+        chip.setPadding(dp(9), 0, dp(9), 0);
+        chip.setOnClickListener(v -> { click.run(); limit = 24; refresh(); });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP, WRAP);
+        if (strip.getChildCount() > 0) lp.setMarginStart(dp(4));
+        strip.addView(chip, lp);
+        return chip;
+    }
+
+    private static final int[] SORT_BASE = {0, 2, 4, 5};
+    private static final int[] SORT_LABEL = {R.string.tt_by_recent, R.string.tt_by_total,
+            R.string.tt_by_unused, R.string.tt_by_alpha};
+
+    private void addSortChips(LinearLayout page) {
+        LinearLayout strip = chipStrip(page);
+        strip.setId(R.id.tt_correct_sort);
+        int[] ids = {R.id.tt_sort_recent, R.id.tt_sort_total, R.id.tt_sort_unused, R.id.tt_sort_alpha};
+        for (int i = 0; i < ids.length; i++) {
+            final int base = SORT_BASE[i];
+            sortChips.add(chip(strip, ids[i], activity.getText(SORT_LABEL[i]),
+                    () -> sort = base == 4 ? 4 : sort == base ? base + 1 : base));
         }
-        return order != 0 ? order : sort == 6 ? right.compareTo(left) : left.compareTo(right);
     }
 
-    private String[] sortChoices() {
-        return activity.getResources().getStringArray(R.array.tt_sort_choices);
+    private void updateChips() {
+        for (int i = 0; i < sortChips.size(); i++) {
+            int base = SORT_BASE[i];
+            boolean active = sort == base || base != 4 && sort == base + 1;
+            String label = activity.getString(SORT_LABEL[i]);
+            if (active && base != 4) {
+                boolean ascending = base == 5 ? sort == 5 : sort != base;
+                label += ascending ? " ↑" : " ↓";
+            }
+            Button choice = sortChips.get(i);
+            choice.setText(label);
+            choice.setContentDescription(activity.getResources().getStringArray(R.array.tt_sort_choices)
+                    [active ? sort : base]);
+            setChipState(choice, active);
+        }
+        for (Button choice : filterChips) {
+            String value = (String) choice.getTag();
+            setChipState(choice, offOnly ? choice.getId() == R.id.tt_correct_off_only : category.equals(value));
+        }
     }
 
-    private void chooseSort() {
-        new AlertDialog.Builder(activity).setTitle(R.string.tt_sort_title)
-                .setSingleChoiceItems(sortChoices(), sort, (dialog, index) -> {
-                    sort = index;
-                    limit = 24;
-                    dialog.dismiss();
-                    refresh();
-                }).setNegativeButton(android.R.string.cancel, null).show();
+    private void setChipState(Button choice, boolean active) {
+        choice.setSelected(active);
+        choice.setTextColor(active ? surface : ink);
+        android.graphics.drawable.InsetDrawable background = new android.graphics.drawable.InsetDrawable(
+                round(active ? accent : surface, 15, active ? accent : border, 1), 0, dp(7), 0, dp(7));
+        choice.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40776bb3), background, null));
+        choice.setPadding(dp(9), 0, dp(9), 0);
     }
 
-    private String usageLine(Usage usage) {
-        String date = usage.last <= 0 ? activity.getString(R.string.tt_use_never)
-                : activity.getString(R.string.tt_last_date,
-                android.text.format.DateFormat.getDateFormat(activity).format(new Date(usage.last)));
-        return activity.getString(R.string.tt_use_line, usage.recent, usage.total, date);
-    }
-
-    private String rate(int words, double perThousand) {
-        return words == 0 ? activity.getString(R.string.tt_rate_empty)
-                : activity.getString(R.string.tt_rate_value, perThousand);
-    }
+    private static int today() { return CorrectionListStats.day(System.currentTimeMillis()); }
 
     private void renderRules() {
         long now = System.currentTimeMillis();
         LearnedTypos.MonthRate[] months = LearnedTypos.monthComparison(activity, now);
-        monthRate.setText(activity.getString(R.string.tt_month_rates, rate(months[0].words, months[0].per1000),
-                rate(months[1].words, months[1].per1000)));
+        monthRate.setText(CorrectionListStats.rateLine("자동 교정", months[0].corrections, months[0].words,
+                months[1].corrections, months[1].words));
+        int day = CorrectionListStats.day(now);
         Map<String, String> all = TypingOptions.rules(activity);
         Map<String, Usage> usages = new HashMap<>();
         for (LearnedTypos.RuleUsage u : LearnedTypos.ruleUsages(activity, now))
@@ -365,93 +500,102 @@ final class TypingSettings {
         List<String> matching = new ArrayList<>();
         for (Map.Entry<String, String> item : all.entrySet())
             if (matches(item.getKey(), item.getValue())) matching.add(item.getKey());
-        matching.sort((a, b) -> compare(usages.getOrDefault(a, UNUSED), usages.getOrDefault(b, UNUSED), a, b));
-        addRule.setEnabled(all.size() < TypingOptions.MAX_RULES);
-        addRule.setAlpha(addRule.isEnabled() ? 1f : 0.45f);
+        matching.sort((a, b) -> CorrectionListStats.sortCmp(sort, day,
+                usages.getOrDefault(a, UNUSED), usages.getOrDefault(b, UNUSED), a, b));
         for (int i = 0; i < Math.min(limit, matching.size()); i++) {
             String from = matching.get(i);
             if (i > 0) divider(ruleList);
-            ruleList.addView(ruleRow(from, all.get(from), usageLine(usages.getOrDefault(from, UNUSED))));
+            ruleList.addView(ruleRow(from, all.get(from), usages.getOrDefault(from, UNUSED).line(day)));
         }
         finishList(all.size(), matching.size(), R.string.tt_typing_rules_empty);
     }
 
-    private void addSpellingFilters(LinearLayout filters) {
-        categoryButton = action(filters, R.id.tt_correct_category, R.string.tt_category_all, () -> {
-            TreeSet<String> groups = new TreeSet<>();
-            for (SpellBook.Item item : SpellBook.items(activity)) groups.add(item.category);
-            List<String> names = new ArrayList<>();
-            names.add(activity.getString(R.string.tt_category_all));
-            names.addAll(groups);
-            new AlertDialog.Builder(activity).setTitle(R.string.tt_category_title)
-                    .setSingleChoiceItems(names.toArray(new String[0]), category.isEmpty() ? 0 : names.indexOf(category),
-                            (dialog, choice) -> {
-                                category = choice == 0 ? "" : names.get(choice);
-                                limit = 24;
-                                dialog.dismiss();
-                                refresh();
-                            }).setNegativeButton(android.R.string.cancel, null).show();
+    private void addSpellingFilters(LinearLayout controls) {
+        LinearLayout strip = chipStrip(controls);
+        strip.setId(R.id.tt_correct_category);
+        addFilter(strip, R.id.tt_filter_all, activity.getString(R.string.tt_all_filter), "", false);
+        addFilter(strip, R.id.tt_correct_off_only, activity.getString(R.string.tt_off_filter), null, true);
+        java.util.LinkedHashSet<String> groups = new java.util.LinkedHashSet<>();
+        for (SpellBook.Item item : SpellBook.items(activity)) groups.add(item.category);
+        for (String group : groups)
+            addFilter(strip, "ㅔ·ㅐ".equals(group) ? R.id.tt_filter_vowels : View.NO_ID, group, group, false);
+    }
+
+    private void addFilter(LinearLayout strip, int id, String label, String value, boolean off) {
+        Button choice = chip(strip, id, label, () -> {
+            offOnly = off;
+            category = off ? "" : value;
         });
-        toggle(filters, R.id.tt_correct_off_only, R.string.tt_off_only, R.drawable.ic_controls,
-                offOnly, (b, on) -> { offOnly = on; limit = 24; refresh(); });
+        choice.setTag(value);
+        filterChips.add(choice);
     }
 
     private void renderSpelling() {
         SpellBook.Month current = SpellBook.month(activity);
         String previousMonth = java.time.YearMonth.parse(current.yearMonth).minusMonths(1).toString();
-        String lastRate = activity.getString(R.string.tt_rate_empty);
+        int oldCount = 0, oldWords = 0;
         for (SpellBook.Month month : SpellBook.months(activity))
-            if (month.yearMonth.equals(previousMonth)) lastRate = rate(month.words, month.perThousand);
-        monthRate.setText(activity.getString(R.string.tt_month_rates, rate(current.words, current.perThousand), lastRate));
-        categoryButton.setText(activity.getString(R.string.tt_category,
-                category.isEmpty() ? activity.getString(R.string.tt_category_all) : category));
+            if (month.yearMonth.equals(previousMonth)) { oldCount = month.accepted; oldWords = month.words; break; }
+        monthRate.setText(CorrectionListStats.rateLine("맞춤법 제안 수락", current.accepted, current.words,
+                oldCount, oldWords));
+        int day = today();
         List<SpellBook.Item> all = SpellBook.items(activity);
         List<SpellBook.Item> matching = new ArrayList<>();
         Map<String, Usage> usages = new HashMap<>();
-        boolean hasDisabled = false;
+        int disabled = 0;
         for (SpellBook.Item item : all) {
             boolean enabled = SpellBook.enabled(activity, item.id);
-            if (!enabled) hasDisabled = true;
+            if (!enabled) disabled++;
             if (offOnly && enabled || !category.isEmpty() && !category.equals(item.category)) continue;
             if (!item.display.contains(query) && !contains(item.wrongs, query) && !contains(item.rights, query)) continue;
             SpellBook.Stats u = SpellBook.stats(activity, item.id);
             usages.put(item.id, new Usage(u.last30, u.accepted, u.lastAcceptedMillis));
             matching.add(item);
         }
-        matching.sort((a, b) -> compare(usages.get(a.id), usages.get(b.id), a.display, b.display));
+        matching.sort((a, b) -> CorrectionListStats.sortCmp(sort, day, usages.get(a.id), usages.get(b.id),
+                a.display, b.display));
         if (enableAll != null) {
-            enableAll.setEnabled(hasDisabled);
-            enableAll.setAlpha(hasDisabled ? 1f : .45f);
+            enableAll.setText(disabled > 0 ? activity.getString(R.string.tt_spell_enable_number, disabled)
+                    : activity.getString(R.string.tt_spell_no_off));
+            enableAll.setEnabled(disabled > 0);
+            enableAll.setAlpha(disabled > 0 ? 1f : .65f);
         }
         for (int i = 0; i < Math.min(limit, matching.size()); i++) {
             SpellBook.Item item = matching.get(i);
             if (i > 0) divider(ruleList);
-            LinearLayout row = new LinearLayout(activity);
-            row.setOrientation(LinearLayout.VERTICAL);
-            Switch enabled = new Switch(activity);
-            enabled.setText(item.display);
-            enabled.setTextSize(16);
-            enabled.setTextColor(ink);
-            enabled.setSwitchPadding(dp(12));
-            enabled.setMinimumHeight(dp(48));
-            enabled.setChecked(SpellBook.enabled(activity, item.id));
-            enabled.setOnCheckedChangeListener((v, on) -> {
-                SpellBook.setEnabled(activity, item.id, on);
-                refresh();
-            });
-            row.addView(enabled);
-            String kind = item.category;
-            if (SpellBook.autoDisabled(activity, item.id)) kind += " · " + activity.getString(R.string.tt_spell_auto_off);
-            row.addView(note(kind + " · " + usageLine(usages.get(item.id))), params(0, 0, 0, 6));
-            if (item.wrongs.size() > 1) {
-                Button forms = button(R.string.tt_more_forms, accent);
-                forms.setText(activity.getString(R.string.tt_forms_count, item.wrongs.size()));
-                forms.setOnClickListener(v -> showForms(item));
-                row.addView(forms, new LinearLayout.LayoutParams(WRAP, WRAP));
-            }
-            ruleList.addView(row);
+            spellRow(item, usages.get(item.id).line(day));
         }
         finishList(all.size(), matching.size(), R.string.tt_match_none);
+    }
+
+    private void spellRow(SpellBook.Item item, String usage) {
+        boolean enabled = SpellBook.enabled(activity, item.id);
+        LinearLayout row = flow(ruleList, 300);
+        row.setPadding(0, dp(6), 0, dp(6));
+        LinearLayout label = column();
+        TextView title = text(item.display, 17, ink, true);
+        label.addView(title);
+        String status = activity.getString(enabled ? R.string.tt_spell_is_on :
+                SpellBook.autoDisabled(activity, item.id) ? R.string.tt_spell_auto_off : R.string.tt_spell_is_off);
+        String forms = activity.getString(R.string.tt_spell_forms_label, item.wrongs.size());
+        label.addView(note(status + " · " + item.category + " · " + forms));
+        label.addView(note(usage));
+        if (item.wrongs.size() > 1) {
+            label.setId(R.id.tt_spell_forms);
+            label.setFocusable(true);
+            label.setMinimumHeight(dp(48));
+            label.setContentDescription(activity.getString(R.string.tt_forms_desc, item.display)
+                    + ", " + status + ", " + forms + ", " + usage);
+            label.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40776bb3), null, round(Color.WHITE, 7, 0, 0)));
+            label.setOnClickListener(v -> showForms(item));
+        }
+        flowCell(row, label, true);
+        int actionLabel = enabled ? R.string.tt_spell_off_action : R.string.tt_spell_on_action;
+        Button action = localAction(row, R.id.tt_spell_toggle_row, actionLabel, () -> {
+            SpellBook.setEnabled(activity, item.id, !enabled);
+            refresh();
+        });
+        action.setContentDescription(activity.getString(R.string.tt_spell_toggle_item, item.display, action.getText()));
     }
 
     private static boolean contains(List<String> values, String part) {
@@ -476,19 +620,20 @@ final class TypingSettings {
     private View ruleRow(String from, String to, String usage) {
         LinearLayout row = new LinearLayout(activity);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(48));
-        TextView pair = text(activity.getString(R.string.tt_typing_rule_item, from, to), 17, ink, true);
-        pair.setContentDescription(activity.getString(R.string.tt_typing_rule_desc, from, to));
-        LinearLayout label = new LinearLayout(activity);
-        label.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(0, dp(5), 0, dp(5));
+        TextView pair = text(pair(from, to), 17, ink, true);
+        LinearLayout label = column();
+        label.setId(R.id.tt_rule_edit_button);
+        label.setPadding(0, dp(6), dp(4), dp(6));
+        label.setMinimumHeight(dp(48));
+        label.setFocusable(true);
+        label.setGravity(Gravity.CENTER_VERTICAL);
+        label.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40776bb3), null, round(Color.WHITE, 7, 0, 0)));
         label.addView(pair);
         label.addView(note(usage));
+        label.setContentDescription(pair(from, to) + ", " + usage + ", " + activity.getString(R.string.tt_typing_edit));
+        label.setOnClickListener(v -> showRuleDialog(from));
         row.addView(label, new LinearLayout.LayoutParams(0, WRAP, 1));
-        Button edit = button(R.string.tt_typing_edit, accent);
-        edit.setId(R.id.tt_rule_edit_button);
-        edit.setContentDescription(activity.getString(R.string.tt_typing_edit_rule, from));
-        edit.setOnClickListener(v -> showRuleDialog(from));
-        row.addView(edit);
         Button delete = button(R.string.tt_typing_delete, muted);
         delete.setId(R.id.tt_rule_delete_button);
         delete.setContentDescription(activity.getString(R.string.tt_typing_delete_rule, from));
@@ -506,9 +651,9 @@ final class TypingSettings {
         return row;
     }
 
-    /** Opens the add dialog, or the edit dialog when {@code editing} names an existing rule. */
+    /** Existing rules open in an editor while the inline form stays available for new entries. */
     private void showRuleDialog(String editing) {
-        String current = editing == null ? null : TypingOptions.rules(activity).get(editing);
+        String current = TypingOptions.rules(activity).get(editing);
         LinearLayout form = new LinearLayout(activity);
         form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(dp(24), dp(8), dp(24), 0);
@@ -517,15 +662,14 @@ final class TypingSettings {
         form.addView(from, new LinearLayout.LayoutParams(MATCH, WRAP));
         form.addView(to, new LinearLayout.LayoutParams(MATCH, WRAP));
         AlertDialog dialog = new AlertDialog.Builder(activity)
-                .setTitle(editing == null ? R.string.tt_typing_dialog_add : R.string.tt_typing_dialog_edit)
+                .setTitle(R.string.tt_typing_dialog_edit)
                 .setView(form)
                 .setPositiveButton(R.string.tt_typing_save, null)
                 .setNegativeButton(android.R.string.cancel, null).create();
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            TypingOptions.Result result = editing == null
-                    ? TypingOptions.addRule(activity, from.getText().toString(), to.getText().toString())
-                    : TypingOptions.editRule(activity, editing, from.getText().toString(), to.getText().toString());
+            TypingOptions.Result result = TypingOptions.editRule(activity, editing,
+                    from.getText().toString(), to.getText().toString());
             if (result.ok()) {
                 dialog.dismiss();
                 refresh();
@@ -628,9 +772,9 @@ final class TypingSettings {
         row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40776bb3), null, round(Color.WHITE, 8, 0, 0)));
         ImageView mark = new ImageView(activity);
         mark.setImageResource(icon);
-        if (!art(icon)) mark.setColorFilter(accent);
+        mark.setImageTintList(ColorStateList.valueOf(accent));
         mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        row.addView(mark, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        row.addView(mark, new LinearLayout.LayoutParams(dp(24), dp(24)));
         LinearLayout textBlock = new LinearLayout(activity);
         textBlock.setOrientation(LinearLayout.VERTICAL);
         textBlock.setPadding(dp(12), 0, dp(4), 0);
@@ -648,12 +792,6 @@ final class TypingSettings {
         return description;
     }
 
-    private static boolean art(int icon) {
-        return icon == R.drawable.tt_art_learned || icon == R.drawable.tt_art_rules
-                || icon == R.drawable.tt_art_spelling || icon == R.drawable.tt_art_touch
-                || icon == R.drawable.ic_spelling || icon == R.drawable.ic_controls;
-    }
-
     private Switch toggle(LinearLayout group, int id, int label, int icon, boolean checked,
                           CompoundButton.OnCheckedChangeListener listener) {
         Switch toggle = new Switch(activity);
@@ -664,8 +802,8 @@ final class TypingSettings {
         toggle.setMinimumHeight(dp(56));
         toggle.setCompoundDrawablePadding(dp(12));
         android.graphics.drawable.Drawable mark = activity.getDrawable(icon).mutate();
-        mark.setBounds(0, 0, dp(28), dp(28));
-        if (!art(icon)) mark.setTint(accent);
+        mark.setBounds(0, 0, dp(24), dp(24));
+        mark.setTint(accent);
         toggle.setCompoundDrawablesRelative(mark, null, null, null);
         toggle.setSwitchPadding(dp(8));
         toggle.setChecked(checked);

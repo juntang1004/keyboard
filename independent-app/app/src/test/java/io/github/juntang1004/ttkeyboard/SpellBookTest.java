@@ -146,22 +146,28 @@ public class SpellBookTest {
     }
 
     @Test
-    public void undoDisablesRuleUntilReEnabled() {
+    public void undoCountsWithoutChangingExplicitOrLegacySwitches() {
         SpellBook.Match m = SpellBook.suggest(context, "안됬다");
         SpellBook.accepted(context, m);
         SpellBook.undone(context, m);
         SpellBook.Stats stats = SpellBook.stats(context, "됬");
         assertEquals(1, stats.undone);
-        assertFalse(stats.enabled);
-        assertTrue(stats.autoDisabled);
-        assertTrue(SpellBook.autoDisabled(context, "됬"));
-        assertNull(SpellBook.suggest(context, "안됬다"));
-        assertEquals(1, SpellBook.summary(context).autoDisabled);
-
-        SpellBook.clearStats(context);
-        assertFalse("switches survive clearStats", SpellBook.enabled(context, "됬"));
-
+        assertEquals(1, stats.accepted);
+        assertTrue(stats.enabled);
+        assertFalse(stats.autoDisabled);
+        assertNotNull(SpellBook.suggest(context, "안됬다"));
+        assertEquals(0, SpellBook.summary(context).autoDisabled);
         SpellBook.setEnabled(context, "되요", false);
+        context.getSharedPreferences("spell_book", Context.MODE_PRIVATE).edit()
+                .putBoolean("off.됬", true).putBoolean("auto.됬", true).commit();
+        SpellBook.undone(context, m);
+        assertEquals(2, SpellBook.stats(context, "됬").undone);
+        assertTrue(SpellBook.autoDisabled(context, "됬"));
+        assertFalse(SpellBook.enabled(context, "되요"));
+        assertNull(SpellBook.suggest(context, "안됬다"));
+        SpellBook.clearStats(context);
+        assertFalse(SpellBook.enabled(context, "됬"));
+        assertFalse(SpellBook.enabled(context, "되요"));
         SpellBook.enableAll(context);
         assertTrue(SpellBook.enabled(context, "됬"));
         assertTrue(SpellBook.enabled(context, "되요"));

@@ -133,6 +133,11 @@ public final class KeyboardService extends InputMethodService implements Keyboar
 
     @Override
     public void onKeyWithNeighbor(String key, String alternative) {
+        onTouchKey(key, alternative, Float.NaN, Float.NaN, false);
+    }
+
+    @Override
+    public void onTouchKey(String key, String alternative, float x, float y, boolean landscape) {
         if ("@settings".equals(key)) {
             corrections.clear();
             openSettings();
@@ -146,7 +151,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         processingKey = true;
         try {
             boolean redraw = assistanceAllowed
-                    ? corrections.dispatch(key, alternative, adapter, getCurrentInputConnection())
+                    ? corrections.dispatch(key, alternative, x, y, landscape, adapter, getCurrentInputConnection())
                     : adapter.onKey(key);
             if (redraw) refresh();
             if (panel != null) {

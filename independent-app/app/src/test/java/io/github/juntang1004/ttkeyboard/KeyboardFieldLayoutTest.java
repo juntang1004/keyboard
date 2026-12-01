@@ -151,7 +151,7 @@ public class KeyboardFieldLayoutTest {
         assertEquals(Collections.singletonList("@symbols"), requests);
     }
 
-    @Test public void toolbarUsesLeftAreaForSuggestionsAndHidesThemForPrivateFields() {
+    @Test public void toolbarOffersOneCenteredSuggestionAndHidesItForPrivateFields() {
         show(EditorPolicy.Page.KOREAN);
         assertNull(find(panel, "한국어 · 두벌식, 입력기 선택"));
         assertNull(find(panel, "입력기 선택"));
@@ -161,8 +161,8 @@ public class KeyboardFieldLayoutTest {
         panel.setPrivateField(false);
         panel.setSuggestion("되게");
         press("교정 제안 적용");
-        press("교정 제안 닫기");
-        assertEquals(Arrays.asList("@accept", "@dismiss"), requests);
+        assertNull(find(panel, "교정 제안 닫기"));
+        assertEquals(Collections.singletonList("@accept"), requests);
         panel.setPrivateField(true);
         panel.setSuggestion("되게");
         for (String name : Arrays.asList("교정 제안 적용", "교정 제안 닫기")) {

@@ -47,6 +47,7 @@ public final class SettingsActivity extends Activity {
 
     private int paper, surface, ink, muted, accent, border;
     private ScrollView scroll;
+    private ScrollView galleryScroll;
     private EditText sample;
     private TextView stateTitle;
     private Button setupAction, manageAction;
@@ -90,7 +91,8 @@ public final class SettingsActivity extends Activity {
         typingSettings = new TypingSettings(this);
         typingSettings.addTo(page);
         Button gallery = action(R.string.tt_icon_gallery, accent, surface);
-        gallery.setOnClickListener(v -> showIconGallery());
+        gallery.setId(R.id.tt_gallery_button);
+        gallery.setOnClickListener(v -> showIconGallery(0));
         page.addView(gallery, full(16));
         setContentView(scroll);
         frame.requestFocus();
@@ -104,6 +106,7 @@ public final class SettingsActivity extends Activity {
         if (state != null) {
             int position = state.getInt(SCROLL);
             scroll.post(() -> scroll.scrollTo(0, position));
+            if (state.containsKey("gallery_scroll")) showIconGallery(state.getInt("gallery_scroll"));
         }
     }
 
@@ -127,6 +130,7 @@ public final class SettingsActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putInt(SCROLL, scroll.getScrollY());
+        if (galleryScroll != null) state.putInt("gallery_scroll", galleryScroll.getScrollY());
     }
 
     @Override protected void onStart() {
@@ -164,29 +168,77 @@ public final class SettingsActivity extends Activity {
         page.addView(row);
     }
 
-    private void showIconGallery() {
+    private void showIconGallery(int initialScroll) {
         LinearLayout list = column();
-        list.setPadding(dp(22), dp(8), dp(22), dp(8));
-        int[] drawings = { R.drawable.tt_art_numbers, R.drawable.tt_art_gear,
-                R.drawable.tt_art_cursor, R.drawable.tt_art_spelling };
-        int[] names = { R.string.tt_number_row, R.string.tt_gear_art,
-                R.string.tt_cursor_art, R.string.tt_spell_art };
-        for (int i = 0; i < drawings.length; i++) {
-            LinearLayout item = row();
-            item.setMinimumHeight(dp(54));
-            ImageView mark = new ImageView(this);
-            mark.setImageResource(drawings[i]);
-            mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            item.addView(mark, size(40, 40));
-            TextView title = label(names[i], 16, ink, true);
-            title.setPadding(dp(14), 0, 0, 0);
-            item.addView(title);
-            list.addView(item);
-        }
+        list.setPadding(dp(16), dp(6), dp(16), dp(12));
+        int width = getResources().getConfiguration().screenWidthDp;
+        float font = getResources().getConfiguration().fontScale;
+        int columns = font > 1.5f || width < 300 ? 1 : width >= 600 ? 4 : 2;
+        addGalleryGroup(list, R.string.tt_gallery_features, R.id.tt_gallery_feature_grid,
+                R.array.tt_feature_icon_legend, columns);
+        addGalleryGroup(list, R.string.tt_gallery_keys, R.id.tt_gallery_key_grid,
+                R.array.tt_key_icon_legend, columns);
         ScrollView viewport = new ScrollView(this);
+        viewport.setId(R.id.tt_gallery_viewport);
+        viewport.setBackgroundColor(paper);
         viewport.addView(list);
-        new AlertDialog.Builder(this).setTitle(R.string.tt_icon_gallery).setView(viewport)
-                .setPositiveButton(android.R.string.ok, null).show();
+        galleryScroll = viewport;
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(R.string.tt_icon_gallery)
+                .setView(viewport).setPositiveButton(android.R.string.ok, null).create();
+        dialog.setOnDismissListener(d -> galleryScroll = null);
+        dialog.show();
+        if (initialScroll > 0) viewport.post(() -> viewport.scrollTo(0, initialScroll));
+    }
+
+    private void addGalleryGroup(LinearLayout list, int title, int id, int entries, int columns) {
+        TextView header = label(title, 16, ink, true);
+        heading(header);
+        list.addView(header, full(12));
+        LinearLayout group = column();
+        group.setId(id);
+        list.addView(group, full(4));
+        android.content.res.TypedArray legend = getResources().obtainTypedArray(entries);
+        try {
+            for (int i = 0; i < legend.length(); ) {
+                LinearLayout line = row();
+                line.setGravity(Gravity.TOP);
+                group.addView(line, full(0));
+                for (int col = 0; col < columns; col++) {
+                    LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, WRAP, 1);
+                    cell.setMargins(dp(3), dp(3), dp(3), dp(3));
+                    if (i < legend.length()) {
+                        int icon = legend.getResourceId(i++, 0);
+                        CharSequence name = legend.getText(i++);
+                        line.addView(galleryCard(icon, name), cell);
+                    } else {
+                        line.addView(new android.widget.Space(this), cell);
+                    }
+                }
+            }
+        } finally {
+            legend.recycle();
+        }
+    }
+
+    private LinearLayout galleryCard(int icon, CharSequence name) {
+        LinearLayout card = column();
+        card.setGravity(Gravity.CENTER);
+        card.setPadding(dp(5), dp(8), dp(5), dp(8));
+        card.setMinimumHeight(dp(68));
+        card.setBackground(round(surface, 12, border, 1));
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(icon);
+        mark.setImageTintList(ColorStateList.valueOf(accent));
+        mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        card.addView(mark, size(24, 24));
+        TextView title = new TextView(this);
+        title.setText(name);
+        title.setTextColor(ink);
+        title.setTextSize(15);
+        title.setGravity(Gravity.CENTER);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        card.addView(title, full(5));
+        return card;
     }
 
     private void addStatus(LinearLayout page, boolean contrast) {
@@ -393,7 +445,7 @@ public final class SettingsActivity extends Activity {
         toggle.setMinimumHeight(dp(56));
         toggle.setCompoundDrawablePadding(dp(12));
         toggle.setCompoundDrawablesRelativeWithIntrinsicBounds(getDrawable(icon), null, null, null);
-        if (icon != R.drawable.ic_number_row) toggle.setCompoundDrawableTintList(ColorStateList.valueOf(accent));
+        toggle.setCompoundDrawableTintList(ColorStateList.valueOf(accent));
         toggle.setSwitchPadding(dp(8));
         toggle.setChecked(checked);
         toggle.setOnCheckedChangeListener(listener);

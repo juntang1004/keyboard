@@ -16,7 +16,7 @@ import android.widget.ScrollView;
 public final class CorrectionSettingsActivity extends Activity {
     enum Screen {
         OVERVIEW(R.string.tt_correct_title), LEARNED(R.string.tt_learned_title),
-        RULES(R.string.tt_rules_manage_title), SPELLING(R.string.tt_spelling_title);
+        RULES(R.string.tt_rule_page_title), SPELLING(R.string.tt_spelling_title);
         final int title;
         Screen(int title) { this.title = title; }
     }
@@ -65,8 +65,15 @@ public final class CorrectionSettingsActivity extends Activity {
         settings = new TypingSettings(this);
         settings.addDetail(page, screen, state);
         Object retained = getLastNonConfigurationInstance();
-        if (retained instanceof String) settings.restoreQuery((String) retained);
-        setContentView(scroll);
+        settings.restoreDraft(retained);
+        if (screen == Screen.SPELLING) {
+            LinearLayout shell = new LinearLayout(this);
+            shell.setOrientation(LinearLayout.VERTICAL);
+            shell.setBackgroundColor(paper);
+            shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+            settings.addSpellFooter(shell);
+            setContentView(shell);
+        } else setContentView(scroll);
         page.requestFocus();
         if (state != null) scroll.post(() -> scroll.scrollTo(0, state.getInt("scroll")));
     }
@@ -83,7 +90,7 @@ public final class CorrectionSettingsActivity extends Activity {
     }
 
     @Override public Object onRetainNonConfigurationInstance() {
-        return settings.searchQuery();
+        return settings.retainDraft();
     }
 
     private int dp(int value) {

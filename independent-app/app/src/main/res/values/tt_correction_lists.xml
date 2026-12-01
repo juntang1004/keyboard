@@ -1,0 +1,55 @@
+<resources>
+    <string name="tt_rule_source">오타</string>
+    <string name="tt_rule_target">바꿀 말</string>
+    <string name="tt_rule_register">등록</string>
+    <string name="tt_rule_page_title">자동 교정</string>
+    <string name="tt_learned_guidance">지우고 다시 친 오타입니다. 자주 고치는 말을 자동 교정에 등록하세요.</string>
+    <string name="tt_rules_guidance">오타와 바꿀 말을 등록하면 공백·마침표·엔터를 누를 때 고칩니다.</string>
+    <string name="tt_rules_footer">항목을 눌러 규칙을 수정할 수 있습니다. 최근 30일·전체 횟수와 마지막 사용일을 표시하며, 1,000회 이상은 999+로 표시합니다.</string>
+    <string name="tt_spell_guidance">잘못된 표기와 바른 표기를 모았습니다. 항목을 끄면 그 맞춤법을 제안하지 않습니다.</string>
+    <string name="tt_spell_footer">키보드의 맞춤법 제안을 눌러 고친 횟수를 집계합니다.</string>
+    <string name="tt_learned_footer">삭제하면 같은 오타가 다시 모일 수 있습니다. 앞으로 무시하면 제외 목록에 보관합니다.</string>
+    <string name="tt_remove_singles">1번 교정 모두 지우기</string>
+    <string name="tt_remove_all">모든 목록 지우기</string>
+    <string name="tt_learn_times_new">%1$d번 고침</string>
+    <string name="tt_learn_promote">자동 교정 등록</string>
+    <string name="tt_learn_ignore_text">앞으로 무시</string>
+    <string name="tt_month_header">1,000어절당 교정 횟수</string>
+    <string name="tt_two_months">이번 달 %1$s   ·   지난달 %2$s</string>
+    <string name="tt_list_total">총 %1$d개</string>
+    <string name="tt_list_search_count">총 %1$d개 · 찾은 항목 %2$d개</string>
+    <string name="tt_by_recent">최근 30일</string>
+    <string name="tt_by_total">전체</string>
+    <string name="tt_by_unused">오래 안 쓴 순</string>
+    <string name="tt_by_alpha">가나다</string>
+    <string name="tt_off_filter">꺼진 것만</string>
+    <string name="tt_all_filter">전체</string>
+    <string name="tt_never_applied">아직 고친 적 없음</string>
+    <string name="tt_usage_values">최근 30일 %1$s회 · 전체 %2$s회 · %3$s</string>
+    <string name="tt_spell_is_on">켜짐</string>
+    <string name="tt_spell_is_off">꺼짐</string>
+    <string name="tt_spell_off_action">끄기</string>
+    <string name="tt_spell_on_action">켜기</string>
+    <string name="tt_spell_toggle_item">%1$s 맞춤법 %2$s</string>
+    <string name="tt_spell_forms_label">형태 %1$d개</string>
+    <string name="tt_spell_enable_number">꺼진 항목 모두 다시 켜기 (%1$d개)</string>
+    <string name="tt_spell_no_off">꺼진 항목이 없어요</string>
+    <string name="tt_learn_action_desc">%1$s · %2$s</string>
+    <string name="tt_query_hint">검색</string>
+    <string name="tt_forms_desc">%1$s 수록 표기 보기</string>
+    <item type="id" name="tt_inline_from"/>
+    <item type="id" name="tt_inline_to"/>
+    <item type="id" name="tt_month_rate"/>
+    <item type="id" name="tt_list_count"/>
+    <item type="id" name="tt_sort_recent"/>
+    <item type="id" name="tt_sort_total"/>
+    <item type="id" name="tt_sort_unused"/>
+    <item type="id" name="tt_sort_alpha"/>
+    <item type="id" name="tt_filter_all"/>
+    <item type="id" name="tt_filter_vowels"/>
+    <item type="id" name="tt_learn_delete"/>
+    <item type="id" name="tt_learn_ignore"/>
+    <item type="id" name="tt_learn_register"/>
+    <item type="id" name="tt_spell_toggle_row"/>
+    <item type="id" name="tt_spell_forms"/>
+</resources>

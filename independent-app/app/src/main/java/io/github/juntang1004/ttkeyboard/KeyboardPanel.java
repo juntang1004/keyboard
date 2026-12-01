@@ -26,6 +26,10 @@ import java.util.ArrayList;
 final class KeyboardPanel extends LinearLayout {
     interface Listener {
         void onKey(String key);
+        default void onTouchKey(String key, String alternative, float x, float y, boolean landscape) {
+            if (alternative == null) onKey(key);
+            else onKeyWithNeighbor(key, alternative);
+        }
         default void onKeyWithNeighbor(String key, String alternative) { onKey(key); }
     }
 
@@ -106,7 +110,8 @@ final class KeyboardPanel extends LinearLayout {
         if (suggestionStrip == null) return;
         suggestionStrip.removeAllViews();
         if (suggestion == null) return;
-        Button accept = button(suggestion, "@accept", "교정 제안 적용", 14, function, ink, true);
+        Button accept = button(suggestion, "@accept", "교정 제안 적용", 14, keyColor, ink, true);
+        accept.setPadding(dp(7), 0, dp(7), 0);
         accept.setAccessibilityDelegate(new View.AccessibilityDelegate() {
             @Override public void onInitializeAccessibilityNodeInfo(View view, AccessibilityNodeInfo info) {
                 super.onInitializeAccessibilityNodeInfo(view, info);
@@ -114,9 +119,7 @@ final class KeyboardPanel extends LinearLayout {
                 info.setContentDescription("교정 제안 적용, " + accept.getText());
             }
         });
-        suggestionStrip.addView(accept, new LayoutParams(0, -1, 1));
-        suggestionStrip.addView(button("×", "@dismiss", "교정 제안 닫기", 20, paper, ink, true),
-                new LayoutParams(dp(36), -1));
+        suggestionStrip.addView(accept, new LayoutParams(-2, dp(32)));
     }
 
     void setFieldPolicy(EditorPolicy.Page basePage, boolean asciiOnly) {
@@ -195,31 +198,39 @@ final class KeyboardPanel extends LinearLayout {
         LinearLayout bar = new LinearLayout(getContext());
         bar.setGravity(Gravity.CENTER_VERTICAL);
         addView(bar, new LayoutParams(-1, dp(barHeight)));
+        if (!EditorPolicy.isNumericPage(basePage)) {
+            // Mirror the trailing controls so the chip stays on the keyboard's centerline.
+            bar.addView(new View(getContext()), new LayoutParams(0, 1, 3));
+        }
         suggestionStrip = new LinearLayout(getContext());
-        bar.addView(suggestionStrip, new LayoutParams(0, -1, 1));
+        suggestionStrip.setGravity(Gravity.CENTER);
+        bar.addView(suggestionStrip, new LayoutParams(0, -1, 3));
+        LinearLayout controls = new LinearLayout(getContext());
+        controls.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        bar.addView(controls, new LayoutParams(0, -1, EditorPolicy.isNumericPage(basePage) ? 7 : 3));
         renderSuggestion();
         if (EditorPolicy.isNumericPage(basePage) && currentPage != basePage) {
             String labelForKeypad = basePage == EditorPolicy.Page.DATE ? "날짜"
                     : basePage == EditorPolicy.Page.PHONE ? "전화" : "숫자";
             Button keypad = button(labelForKeypad, "@keypad", "원래 " + labelForKeypad + " 자판으로",
                     14, function, ink, false);
-            bar.addView(keypad, new LayoutParams(dp(52), -1));
+            controls.addView(keypad, new LayoutParams(0, -1, 1));
         }
-        tool(bar, R.drawable.ic_previous, "커서 왼쪽", "@left");
-        tool(bar, R.drawable.ic_next, "커서 오른쪽", "@right");
-        tool(bar, R.drawable.ic_controls, "키보드 설정", "@settings");
+        tool(controls, R.drawable.ic_previous, "커서 왼쪽", "@left");
+        tool(controls, R.drawable.ic_next, "커서 오른쪽", "@right");
+        tool(controls, R.drawable.ic_controls, "키보드 설정", "@settings");
     }
 
     private void tool(LinearLayout bar, int icon, String label, String command) {
         ImageButton b = new ImageButton(getContext());
         b.setImageResource(icon);
-        if (icon != R.drawable.ic_controls) b.setImageTintList(ColorStateList.valueOf(ink));
+        b.setImageTintList(ColorStateList.valueOf(ink));
         b.setScaleType(android.widget.ImageView.ScaleType.CENTER);
         b.setPadding(0, 0, 0, 0);
         b.setContentDescription(label);
         b.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), null, null));
         bindAction(b, command);
-        bar.addView(b, new LayoutParams(dp(48), -1));
+        bar.addView(b, new LayoutParams(0, -1, 1));
     }
 
     private void alphabet(EditorPolicy.Page page, boolean shifted, boolean capsLocked) {
@@ -625,7 +636,7 @@ final class KeyboardPanel extends LinearLayout {
             return;
         }
         boolean eligible = !privateField && isAlphabet(currentPage) && TouchLearning.enabled(getContext());
-        int raw = eligible ? TouchGeometry.index(currentPage, hit.key) : -1;
+        int raw = !privateField && isAlphabet(currentPage) ? TouchGeometry.index(currentPage, hit.key) : -1;
         TouchPointers.Cell alternative = spaceNeighbor(hit, x, y);
         float gx = Float.NaN, gy = Float.NaN;
         TouchPointers.Cell chosen = hit;
@@ -633,6 +644,8 @@ final class KeyboardPanel extends LinearLayout {
             RectF rect = TouchGeometry.bounds(raw);
             gx = rect.centerX() + hit.x(x) * rect.width();
             gy = rect.centerY() + hit.y(y);
+        }
+        if (eligible && raw >= 0) {
             chosen = mappedCell(hit, gx, gy);
             int typed = TouchGeometry.index(currentPage, chosen.key);
             if (practiceEditor) {
@@ -652,7 +665,11 @@ final class KeyboardPanel extends LinearLayout {
             if (suggestedTarget != null) suggestedRevision = TouchLearning.revision(getContext());
             suggestedAt = android.os.SystemClock.uptimeMillis();
             KeyFeedback.play(hit.view.isAttachedToWindow() ? hit.view : this, key);
-            listener.onKeyWithNeighbor(key, alternative.key);
+            listener.onTouchKey(key, alternative.key, gx, gy, compact);
+        } else if (!privateField && currentPage == EditorPolicy.Page.KOREAN && chosen == hit
+                && (key.length() == 1 || "@space".equals(key))) {
+            KeyFeedback.play(chosen.view.isAttachedToWindow() ? chosen.view : this, key);
+            listener.onTouchKey(key, null, gx, gy, compact);
         } else {
             touchAction(chosen.view, key);
         }

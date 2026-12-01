@@ -173,6 +173,11 @@ final class TouchHistory {
         editor.putLong("version", geometry(c).getLong("version", 0) + 1).apply();
     }
 
+    static synchronized float[] keyOffset(Context context, boolean landscape, int key) {
+        TouchGeometry.Shape shape = shapes(context, profile(EditorPolicy.Page.KOREAN, landscape))[key];
+        return new float[] {shape.dx, shape.dy};
+    }
+
     static synchronized void setParams(Context c, EditorPolicy.Page page, boolean landscape, int key,
                                        float dx, float dy, float scale) {
         if (!TouchGeometry.page(page) || !TouchGeometry.valid(key) || !Float.isFinite(dx) || !Float.isFinite(dy)

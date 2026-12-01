@@ -1,0 +1,18 @@
+도록 한국어 교정 모델 · typo_lm.bin
+
+도록 키보드 수정판 4.3.1의 source/mod2/typo_lm.bin을 그대로 사용했습니다.
+SHA-256 dc5f9ad0955489004d6fe7a07e0d56ee0ea071958c8b07742d4fa64eb4d2bb7d
+원 저장소 https://github.com/juntang1004/keyboard
+생성 프로그램 source/mod2/lm_build.py는 아래 두 자료의 한국어 글과 어절 빈도를 음절 단독·연속 출현 횟수로 변환해 TLM1 형식으로 저장합니다.
+
+Wiki-40B (Korean), Mandy Guo, Zihang Dai, Denny Vrandečić, Rami Al-Rfou, 2020. 한국어 위키백과 기여자들의 글을 바탕으로 합니다.
+https://research.google/pubs/wiki-40b-multilingual-language-model-dataset/
+https://www.tensorflow.org/datasets/catalog/wiki40b
+CC BY-SA 3.0 https://creativecommons.org/licenses/by-sa/3.0/
+
+FrequencyWords, Hermit Dave 및 기여자. 한국어 OpenSubtitles 어절 빈도 자료.
+https://github.com/hermitdave/FrequencyWords
+https://opus.nlpl.eu/OpenSubtitles/
+CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/
+
+자료에서 만든 통계 파일도 CC BY-SA 4.0으로 제공합니다.

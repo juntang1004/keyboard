@@ -146,12 +146,6 @@ public class TypingSettingsTest {
         return (AlertDialog) ShadowAlertDialog.getLatestDialog();
     }
 
-    private static void dialogItem(int which) {
-        AlertDialog current = dialog();
-        current.getListView().performItemClick(null, which, which);
-        org.robolectric.shadows.ShadowLooper.idleMainLooper();
-    }
-
     private static void approve() {
         dialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
         org.robolectric.shadows.ShadowLooper.idleMainLooper();
@@ -186,19 +180,16 @@ public class TypingSettingsTest {
         enabled.performClick();
         assertFalse(TypingOptions.personalRulesEnabled(context));
         assertTrue(TypingOptions.autoCorrect(context));
-        detail.findViewById(R.id.tt_rule_add_button).performClick();
-        AlertDialog form = dialog();
-        EditText from = form.findViewById(R.id.tt_rule_from_field);
-        EditText to = form.findViewById(R.id.tt_rule_to_field);
+        EditText from = detail.findViewById(R.id.tt_inline_from);
+        EditText to = detail.findViewById(R.id.tt_inline_to);
         from.setText("ㅎ");
         to.setText("하");
-        form.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
-        assertTrue(form.isShowing());
+        detail.findViewById(R.id.tt_rule_add_button).performClick();
         assertNotNull(from.getError());
         assertTrue(TypingOptions.rules(context).isEmpty());
         from.setText("고ㅓ");
         to.setText("과");
-        approve();
+        detail.findViewById(R.id.tt_rule_add_button).performClick();
         assertEquals("과", TypingOptions.rules(context).get("고ㅓ"));
         detail.findViewById(R.id.tt_rule_edit_button).performClick();
         ((EditText) dialog().findViewById(R.id.tt_rule_from_field)).setText("웬지");
@@ -219,12 +210,10 @@ public class TypingSettingsTest {
         LinearLayout list = detail.findViewById(R.id.tt_correct_results);
         search.setText("왠지");
         assertEquals(1, list.getChildCount());
-        assertTrue(list.getChildAt(0).performClick());
-        dialogItem(0);
+        assertTrue(list.findViewById(R.id.tt_learn_register).performClick());
         assertEquals("왠지", TypingOptions.rules(context).get("웬지"));
         search.setText("과");
-        assertTrue(list.getChildAt(0).performClick());
-        dialogItem(1);
+        assertTrue(list.findViewById(R.id.tt_learn_ignore).performClick());
         assertEquals(0, LearnedTypos.count(context));
         assertFalse(LearnedTypos.observe(context, "고ㅓ", "과"));
         View excluded = detail.findViewById(R.id.tt_correct_excluded);
@@ -240,6 +229,10 @@ public class TypingSettingsTest {
     }
 
     @Test public void catalogSearchesAllFormsFiltersAndRestoresDisabledEntries() {
+        SpellBook.Match accepted = SpellBook.suggest(context, "되버렸");
+        assertNotNull(accepted);
+        SpellBook.accepted(context, accepted);
+        SpellBook.undone(context, accepted);
         CorrectionSettingsActivity detail = open(home(), R.id.tt_spelling_entry);
         LinearLayout list = detail.findViewById(R.id.tt_correct_results);
         assertEquals(363, SpellBook.items(context).size());
@@ -248,29 +241,29 @@ public class TypingSettingsTest {
         search.setText("되버렸");
         assertEquals(1, list.getChildCount());
         LinearLayout row = (LinearLayout) list.getChildAt(0);
-        assertTrue(row.getChildAt(2).performClick());
+        assertEquals("끄기", ((android.widget.Button) row.findViewById(R.id.tt_spell_toggle_row)).getText());
+        assertEquals(0, SpellBook.summary(context).disabled);
+        assertTrue(row.findViewById(R.id.tt_spell_forms).performClick());
         android.widget.TextView variants = dialog().findViewById(android.R.id.message);
         assertTrue(variants.getText().toString().contains("되버렸 → 돼버렸"));
         approve();
-        Switch toggle = (Switch) row.getChildAt(0);
-        toggle.performClick();
-        assertFalse(toggle.isChecked());
+        assertTrue(row.findViewById(R.id.tt_spell_toggle_row).performClick());
         assertEquals(1, SpellBook.summary(context).disabled);
         search.setText("");
         detail.findViewById(R.id.tt_correct_off_only).performClick();
         assertEquals(1, list.getChildCount());
-        assertFalse(((Switch) ((LinearLayout) list.getChildAt(0)).getChildAt(0)).isChecked());
+        assertEquals("켜기", ((android.widget.Button) list.findViewById(R.id.tt_spell_toggle_row)).getText());
         detail.findViewById(R.id.tt_correct_enable_all).performClick();
         approve();
         assertEquals(0, SpellBook.summary(context).disabled);
-        detail.findViewById(R.id.tt_correct_off_only).performClick();
-        detail.findViewById(R.id.tt_correct_category).performClick();
-        dialogItem(1);
+        assertFalse(detail.findViewById(R.id.tt_correct_enable_all).isEnabled());
+        detail.findViewById(R.id.tt_filter_vowels).performClick();
+        assertTrue(detail.findViewById(R.id.tt_filter_vowels).isSelected());
         assertTrue(list.getChildCount() > 0);
-        detail.findViewById(R.id.tt_correct_sort).performClick();
-        dialogItem(6);
-        assertTrue(((android.widget.Button) detail.findViewById(R.id.tt_correct_sort))
-                .getText().toString().contains("역순"));
+        detail.findViewById(R.id.tt_sort_alpha).performClick();
+        detail.findViewById(R.id.tt_sort_alpha).performClick();
+        assertTrue(((android.widget.Button) detail.findViewById(R.id.tt_sort_alpha))
+                .getText().toString().contains("↓"));
     }
 
     @Test public void usageResetClearsCountsWithoutRemovingRulesOrSpellingChoices() {
@@ -294,26 +287,110 @@ public class TypingSettingsTest {
         assertEquals(1, SpellBook.summary(context).disabled);
     }
 
-    @Test @Config(qualifiers = "ko-rKR-w411dp-h820dp-port-420dpi") @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    public void renderRealCorrectionScreensAndExportWhenRequested() throws IOException {
-        CorrectionSettingsActivity overview = home();
-        render(overview, "correction-overview.png");
-        render(open(overview, R.id.tt_learned_entry), "correction-learned.png");
-        render(open(overview, R.id.tt_rules_entry), "correction-rules.png");
-        render(open(overview, R.id.tt_spelling_entry), "correction-spelling.png");
+    @Test public void inlineDraftSurvivesFilteringAndRotationWithoutSavingEditorTextInViewState() {
+        Intent intent = CorrectionSettingsActivity.intent(context, CorrectionSettingsActivity.Screen.RULES);
+        org.robolectric.android.controller.ActivityController<CorrectionSettingsActivity> controller =
+                Robolectric.buildActivity(CorrectionSettingsActivity.class, intent).setup();
+        CorrectionSettingsActivity page = controller.get();
+        EditText source = page.findViewById(R.id.tt_inline_from);
+        EditText replacement = page.findViewById(R.id.tt_inline_to);
+        source.setText("교졍");
+        replacement.setText("교정");
+        ((EditText) page.findViewById(R.id.tt_correct_search)).setText("다른");
+        page.findViewById(R.id.tt_sort_total).performClick();
+        assertFalse(source.isSaveEnabled());
+        assertFalse(replacement.isSaveEnabled());
+        controller.recreate();
+        page = controller.get();
+        assertEquals("교졍", ((EditText) page.findViewById(R.id.tt_inline_from)).getText().toString());
+        assertEquals("교정", ((EditText) page.findViewById(R.id.tt_inline_to)).getText().toString());
+        assertTrue(page.findViewById(R.id.tt_sort_total).isSelected());
+        assertTrue(TypingOptions.rules(context).isEmpty());
     }
 
-    private static void render(Activity activity, String name) throws IOException {
+    @Test public void rulesOrderByStoredCountsAndOnlyDisplayedNumbersAreCapped() {
+        assertEquals("999", CorrectionListStats.fmt(999));
+        assertEquals("999+", CorrectionListStats.fmt(1000));
+        assertEquals("999+", CorrectionListStats.fmt(1580));
+        TypingOptions.addRule(context, "고ㅓ", "과");
+        TypingOptions.addRule(context, "웬지", "왠지");
+        LearnedTypos.recordAutoCorrection(context, "웬지");
+        CorrectionSettingsActivity page = open(home(), R.id.tt_rules_entry);
+        assertTrue(page.findViewById(R.id.tt_rule_edit_button).getContentDescription().toString().startsWith("웬지"));
+        page.findViewById(R.id.tt_sort_recent).performClick();
+        assertTrue(page.findViewById(R.id.tt_rule_edit_button).getContentDescription().toString().contains("아직 고친 적 없음"));
+    }
+
+    @Test public void originalDorokStatsShowOnlySupportedMonthlyRatesAndBreakRecentTiesByTotal() {
+        assertTrue(CorrectionListStats.rateLine("자동 교정", 2, 199, 3, 250).contains("어절 199개 · 2번"));
+        assertFalse(CorrectionListStats.rateLine("자동 교정", 2, 200, 3, 199).contains("지난달"));
+        assertTrue(CorrectionListStats.rateLine("자동 교정", 2, 200, 3, 200).contains("지난달 15.0번 ↓"));
+        long now = System.currentTimeMillis();
+        int day = CorrectionListStats.day(now);
+        CorrectionListStats.Usage x = new CorrectionListStats.Usage(1, 1001, now);
+        CorrectionListStats.Usage y = new CorrectionListStats.Usage(1, 1002, now);
+        assertTrue(CorrectionListStats.sortCmp(0, day, x, y, "가", "하") > 0);
+        assertTrue(CorrectionListStats.sortCmp(1, day, x, y, "가", "하") < 0);
+        assertTrue(x.line(day).contains("전체 999+번 · 오늘"));
+    }
+
+    @Test @Config(qualifiers = "ko-rKR-w411dp-h820dp-port-420dpi") @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void renderRealCorrectionScreensAndExportWhenRequested() throws IOException {
+        // Synthetic test data only. Real installations start with empty personal and learned lists.
+        LearnedTypos.observe(context, "웬지", "왠지");
+        LearnedTypos.observe(context, "고ㅓ", "과");
+        LearnedTypos.observe(context, "고ㅓ", "과");
+        String[][] sampleRules = {{"정돈햇다", "정돈했다"}, {"적엇다", "적었다"}, {"돌아왓다", "돌아왔다"},
+                {"작업햇다", "작업했다"}, {"불럿다", "불렀다"}, {"펼쳣다", "펼쳤다"}, {"읽엇다", "읽었다"},
+                {"그렷다", "그렸다"}, {"치웟다", "치웠다"}, {"씻엇다", "씻었다"}, {"지웟다", "지웠다"},
+                {"돌봣다", "돌봤다"}, {"찾앗다", "찾았다"}};
+        for (String[] rule : sampleRules) assertTrue(TypingOptions.addRule(context, rule[0], rule[1]).ok());
+        for (int i = 0; i < 3; i++) {
+            LearnedTypos.recordCompletedWord(context);
+            LearnedTypos.recordAutoCorrection(context, sampleRules[i][0]);
+        }
+        CorrectionSettingsActivity overview = home();
+        render(overview, "correction-overview.png", false);
+        render(open(overview, R.id.tt_learned_entry), "correction-learned.png", false);
+        CorrectionSettingsActivity rules = open(overview, R.id.tt_rules_entry);
+        render(rules, "correction-rules.png", false);
+        render(rules, "correction-rules-bottom.png", true);
+        render(open(overview, R.id.tt_spelling_entry), "correction-spelling.png", false);
+    }
+
+    private static void render(Activity activity, String name, boolean bottom) throws IOException {
         View page = ((FrameLayout) activity.findViewById(android.R.id.content)).getChildAt(0);
         int width = Math.round(411 * activity.getResources().getDisplayMetrics().density);
         int height = Math.round(820 * activity.getResources().getDisplayMetrics().density);
         page.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
         page.layout(0, 0, width, height);
+        if (bottom) {
+            android.widget.ScrollView scroll = (android.widget.ScrollView) page;
+            scroll.scrollTo(0, scroll.getChildAt(0).getHeight());
+            assertTrue("Lower rules must be visible", scroll.getScrollY() > 0);
+        }
         Bitmap image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         try {
-            page.draw(new Canvas(image));
-            assertEquals(255, android.graphics.Color.alpha(image.getPixel(width - 2, height - 2)));
+            Canvas canvas = new Canvas(image);
+            if (bottom) {
+                android.widget.ScrollView scroll = (android.widget.ScrollView) page;
+                View child = scroll.getChildAt(0);
+                // Capturing a root ScrollView directly omits its parent's scroll translation.
+                // Composite its real content at the same offset as an on-screen viewport.
+                canvas.drawColor(((android.graphics.drawable.ColorDrawable) scroll.getBackground()).getColor());
+                canvas.save();
+                canvas.clipRect(0, 0, width, height);
+                canvas.translate(child.getLeft() - scroll.getScrollX(), child.getTop() - scroll.getScrollY());
+                child.draw(canvas);
+                canvas.restore();
+                android.graphics.Rect footer = locationInViewport(scroll, activity.findViewById(R.id.tt_correct_clear_hits));
+                android.graphics.Rect header = locationInViewport(scroll, activity.findViewById(R.id.tt_correct_back));
+                assertTrue("Footer is within bottom capture", footer.top >= 0 && footer.bottom <= height);
+                assertTrue("Header must be outside bottom capture", header.bottom <= 0);
+            } else page.draw(canvas);
+            for (int x : new int[]{1, width - 2}) for (int y : new int[]{1, height - 2})
+                assertEquals("Opaque viewport at " + x + "," + y, 255, android.graphics.Color.alpha(image.getPixel(x, y)));
             String destination = System.getenv("TT_KEYBOARD_PREVIEW_DIR");
             if (destination == null || destination.isEmpty()) return;
             Path folder = Files.createDirectories(Paths.get(destination));
@@ -323,5 +400,12 @@ public class TypingSettingsTest {
         } finally {
             image.recycle();
         }
+    }
+
+    private static android.graphics.Rect locationInViewport(android.widget.ScrollView scroll, View child) {
+        android.graphics.Rect bounds = new android.graphics.Rect(0, 0, child.getWidth(), child.getHeight());
+        scroll.offsetDescendantRectToMyCoords(child, bounds);
+        bounds.offset(-scroll.getScrollX(), -scroll.getScrollY());
+        return bounds;
     }
 }

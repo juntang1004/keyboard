@@ -3,9 +3,11 @@ package io.github.juntang1004.ttkeyboard;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Typeface;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -26,6 +28,7 @@ import java.util.ArrayList;
 final class KeyboardPanel extends LinearLayout {
     interface Listener {
         void onKey(String key);
+        default View createImageClipboardPanel(Runnable close) { return null; }
         default void onTouchKey(String key, String alternative, float x, float y, boolean landscape) {
             if (alternative == null) onKey(key);
             else onKeyWithNeighbor(key, alternative);
@@ -60,6 +63,10 @@ final class KeyboardPanel extends LinearLayout {
     private boolean shiftedLetters;
     private String suggestion;
     private LinearLayout suggestionStrip;
+    private ImageButton clipboardButton, microphoneButton;
+    private Bitmap recentClipboardImage;
+    private View clipboardPanel;
+    private Object clipboardToken;
     private String practiceKey;
     private PracticeListener practiceListener;
     private boolean practiceEditor;
@@ -96,7 +103,30 @@ final class KeyboardPanel extends LinearLayout {
     void setPrivateField(boolean value) {
         if (value != privateField) cancelKeyRepeats();
         privateField = value;
-        if (value) setSuggestion(null);
+        if (value) {
+            recentClipboardImage = null;
+            closeImageClipboard();
+            setSuggestion(null);
+        }
+        updateToolAvailability();
+    }
+
+    private boolean toolsAllowed() {
+        return !privateField && !EditorPolicy.isNumericPage(basePage) && !numericPin && !training() && !practiceEditor;
+    }
+
+    private void updateToolAvailability() {
+        int visible = toolsAllowed() ? VISIBLE : GONE;
+        if (microphoneButton != null) microphoneButton.setVisibility(visible);
+        if (clipboardButton != null) clipboardButton.setVisibility(visible);
+        if (!toolsAllowed() && suggestionStrip != null) suggestionStrip.removeAllViews();
+    }
+
+    void setRecentClipboardImage(Bitmap thumbnail) {
+        Bitmap next = toolsAllowed() && thumbnail != null && !thumbnail.isRecycled() ? thumbnail : null;
+        if (next == recentClipboardImage) return;
+        recentClipboardImage = next;
+        renderSuggestion();
     }
 
     void setSuggestion(String label) {
@@ -109,7 +139,21 @@ final class KeyboardPanel extends LinearLayout {
     private void renderSuggestion() {
         if (suggestionStrip == null) return;
         suggestionStrip.removeAllViews();
-        if (suggestion == null) return;
+        if (clipboardPanel != null || !toolsAllowed()) return;
+        if (suggestion == null) {
+            if (recentClipboardImage == null || recentClipboardImage.isRecycled()) return;
+            Button paste = button("붙여넣기", "@pasteimage", "최근 이미지 붙여넣기", 13, keyColor, ink, true);
+            paste.setPadding(dp(4), 0, dp(4), 0);
+            BitmapDrawable thumbnail = new BitmapDrawable(getResources(), recentClipboardImage);
+            int extent = dp(20);
+            float scale = (float) extent / Math.max(recentClipboardImage.getWidth(), recentClipboardImage.getHeight());
+            thumbnail.setBounds(0, 0, Math.max(1, Math.round(recentClipboardImage.getWidth()*scale)),
+                    Math.max(1, Math.round(recentClipboardImage.getHeight()*scale)));
+            paste.setCompoundDrawablePadding(dp(3));
+            paste.setCompoundDrawables(thumbnail, null, null, null);
+            suggestionStrip.addView(paste, new LayoutParams(-2, dp(32)));
+            return;
+        }
         Button accept = button(suggestion, "@accept", "교정 제안 적용", 14, keyColor, ink, true);
         accept.setPadding(dp(7), 0, dp(7), 0);
         accept.setAccessibilityDelegate(new View.AccessibilityDelegate() {
@@ -160,6 +204,7 @@ final class KeyboardPanel extends LinearLayout {
         if (next.equals(signature)) return;
         signature = next;
         cancelButtonRepeat();
+        closeImageClipboard();
         removeAllViews();
         compact = config.orientation == Configuration.ORIENTATION_LANDSCAPE;
         int rows = numberRow ? 5 : 4;
@@ -199,15 +244,21 @@ final class KeyboardPanel extends LinearLayout {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         addView(bar, new LayoutParams(-1, dp(barHeight)));
         if (!EditorPolicy.isNumericPage(basePage)) {
-            // Mirror the trailing controls so the chip stays on the keyboard's centerline.
-            bar.addView(new View(getContext()), new LayoutParams(0, 1, 3));
+            LinearLayout leading = new LinearLayout(getContext());
+            leading.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+            bar.addView(leading, new LayoutParams(0, -1, 4));
+            clipboardButton = tool(leading, R.drawable.ic_clipboard, "이미지 클립보드 열기", "@clipboard");
+            // Mirror the four trailing cells, keeping the candidate on the full keyboard centerline.
+            leading.addView(new View(getContext()), new LayoutParams(0, 1, 3));
+        } else {
+            clipboardButton = null;
         }
         suggestionStrip = new LinearLayout(getContext());
         suggestionStrip.setGravity(Gravity.CENTER);
         bar.addView(suggestionStrip, new LayoutParams(0, -1, 3));
         LinearLayout controls = new LinearLayout(getContext());
         controls.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-        bar.addView(controls, new LayoutParams(0, -1, EditorPolicy.isNumericPage(basePage) ? 7 : 3));
+        bar.addView(controls, new LayoutParams(0, -1, EditorPolicy.isNumericPage(basePage) ? 7 : 4));
         renderSuggestion();
         if (EditorPolicy.isNumericPage(basePage) && currentPage != basePage) {
             String labelForKeypad = basePage == EditorPolicy.Page.DATE ? "날짜"
@@ -216,21 +267,60 @@ final class KeyboardPanel extends LinearLayout {
                     14, function, ink, false);
             controls.addView(keypad, new LayoutParams(0, -1, 1));
         }
+        microphoneButton = tool(controls, R.drawable.ic_voice, "음성 입력", "@voice");
         tool(controls, R.drawable.ic_previous, "커서 왼쪽", "@left");
         tool(controls, R.drawable.ic_next, "커서 오른쪽", "@right");
         tool(controls, R.drawable.ic_controls, "키보드 설정", "@settings");
+        updateToolAvailability();
     }
 
-    private void tool(LinearLayout bar, int icon, String label, String command) {
+    private ImageButton tool(LinearLayout bar, int icon, String label, String command) {
         ImageButton b = new ImageButton(getContext());
         b.setImageResource(icon);
         b.setImageTintList(ColorStateList.valueOf(ink));
-        b.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        b.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
         b.setPadding(0, 0, 0, 0);
         b.setContentDescription(label);
         b.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), null, null));
         bindAction(b, command);
         bar.addView(b, new LayoutParams(0, -1, 1));
+        return b;
+    }
+
+    private void toggleImageClipboard() {
+        if (clipboardPanel != null) { closeImageClipboard(); return; }
+        if (!toolsAllowed() || getChildCount() < 2) return;
+        Object token = new Object();
+        View content = listener.createImageClipboardPanel(() -> {
+            if (token == clipboardToken) closeImageClipboard();
+        });
+        if (content == null || !toolsAllowed()) return;
+        cancelKeyRepeats();
+        int keyHeight = 0;
+        for (int i = 1; i < getChildCount(); i++) {
+            View row = getChildAt(i);
+            keyHeight += row.getLayoutParams().height;
+            row.setVisibility(GONE);
+        }
+        clipboardPanel = content;
+        clipboardToken = token;
+        addView(content, new LayoutParams(-1, keyHeight));
+        clipboardButton.setContentDescription("이미지 클립보드 닫기");
+        renderSuggestion();
+        cells.clear();
+    }
+
+    void closeImageClipboard() {
+        View content = clipboardPanel;
+        if (content == null) return;
+        clipboardPanel = null;
+        clipboardToken = null;
+        removeView(content);
+        for (int i = 1; i < getChildCount(); i++) getChildAt(i).setVisibility(VISIBLE);
+        if (clipboardButton != null) clipboardButton.setContentDescription("이미지 클립보드 열기");
+        renderSuggestion();
+        cells.clear();
+        collectCells(this, 0, 0);
     }
 
     private void alphabet(EditorPolicy.Page page, boolean shifted, boolean capsLocked) {
@@ -443,6 +533,18 @@ final class KeyboardPanel extends LinearLayout {
         // An accessibility click from the old panel can arrive after the editor has changed.
         if (numericPin && !pinKeyAllowed(key)) return;
         if (training()) return;
+        if ("@voice".equals(key) || "@clipboard".equals(key) || "@pasteimage".equals(key)) {
+            if (!toolsAllowed()) return;
+            if ("@pasteimage".equals(key) && (recentClipboardImage == null || suggestion != null
+                    || clipboardPanel != null || button.getParent() != suggestionStrip)) return;
+            KeyFeedback.play(button, key);
+            if ("@clipboard".equals(key)) toggleImageClipboard();
+            else {
+                if ("@voice".equals(key)) closeImageClipboard();
+                listener.onKey(key);
+            }
+            return;
+        }
         if (!"@accept".equals(key)) suggestedTarget = null;
         KeyFeedback.play(button, key);
         listener.onKey(key);
@@ -549,7 +651,7 @@ final class KeyboardPanel extends LinearLayout {
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
-        return pointers.dispatch(event);
+        return clipboardPanel == null ? pointers.dispatch(event) : super.dispatchTouchEvent(event);
     }
 
     TouchPointers.Cell cellAt(float x, float y) {
@@ -699,11 +801,16 @@ final class KeyboardPanel extends LinearLayout {
                 suggestedActual, suggestedX, suggestedY, TouchHistory.Source.CORRECTION);
     }
 
-    void setTrainingTarget(String target) { practiceEditor = true; practiceKey = target; }
+    void setTrainingTarget(String target) {
+        practiceEditor = true;
+        practiceKey = target;
+        updateToolAvailability();
+    }
 
     void setPractice(String target, PracticeListener callback) {
         practiceKey = target;
         practiceListener = callback;
+        updateToolAvailability();
     }
 
     boolean training() { return practiceListener != null; }

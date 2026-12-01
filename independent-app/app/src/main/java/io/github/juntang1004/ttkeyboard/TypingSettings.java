@@ -289,7 +289,14 @@ final class TypingSettings {
                 "", () -> open(Screen.RULES));
         LinearLayout spell = group(page, R.string.tt_spell_group);
         option(spell, R.id.tt_spelling_switch, R.string.tt_spell_toggle, R.string.tt_spell_toggle_body,
-                R.drawable.ic_spelling, SpellBook.active(activity), (b, on) -> SpellBook.setActive(activity, on));
+                R.drawable.ic_spelling, SpellBook.active(activity), (b, on) -> {
+                    SpellBook.setActive(activity, on);
+                    spell.findViewById(R.id.tt_spelling_auto_switch).setEnabled(on);
+                });
+        divider(spell);
+        option(spell, R.id.tt_spelling_auto_switch, R.string.tt_spelling_auto, R.string.tt_spelling_auto_body,
+                R.drawable.ic_spelling, SpellBook.automatic(activity), (b, on) -> SpellBook.setAutomatic(activity, on));
+        spell.findViewById(R.id.tt_spelling_auto_switch).setEnabled(SpellBook.active(activity));
         divider(spell);
         spellingDetail = entry(spell, R.id.tt_spelling_entry, R.drawable.ic_spelling, R.string.tt_spelling_title,
                 "", () -> open(Screen.SPELLING));

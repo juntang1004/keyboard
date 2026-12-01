@@ -5,11 +5,13 @@ import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -52,6 +54,10 @@ public final class SettingsActivity extends Activity {
     private TextView stateTitle;
     private Button setupAction, manageAction;
     private TypingSettings typingSettings;
+    private static final int PHOTO_ACCESS = 12;
+    private Switch imageHistory, screenshotHistory;
+    private Button photoAccess;
+    private boolean updatingClipboardSettings;
 
     @Override protected void onCreate(Bundle state) {
         boolean dark = KeyboardOptions.isDark(this);
@@ -90,6 +96,7 @@ public final class SettingsActivity extends Activity {
         addFeedback(page);
         typingSettings = new TypingSettings(this);
         typingSettings.addTo(page);
+        addClipboardSettings(page);
         Button gallery = action(R.string.tt_icon_gallery, accent, surface);
         gallery.setId(R.id.tt_gallery_button);
         gallery.setOnClickListener(v -> showIconGallery(0));
@@ -147,6 +154,8 @@ public final class SettingsActivity extends Activity {
         super.onResume();
         updateStatus();
         if (typingSettings != null) typingSettings.refresh();
+        ImageClipboardSettings.refresh(this);
+        updateClipboardSettings();
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -303,7 +312,7 @@ public final class SettingsActivity extends Activity {
         sample = new EditText(this);
         sample.setId(R.id.tt_test_field);
         sample.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        sample.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_ACTION_NONE);
+        sample.setImeOptions(EditorInfo.IME_ACTION_NONE);
         sample.setMinLines(2);
         sample.setMaxLines(4);
         sample.setGravity(Gravity.TOP | Gravity.START);
@@ -430,12 +439,73 @@ public final class SettingsActivity extends Activity {
         group.addView(strength, new LinearLayout.LayoutParams(MATCH, dp(48)));
     }
 
+    private void addClipboardSettings(LinearLayout page) {
+        LinearLayout group = addSettingsGroup(page, R.string.tt_image_clipboard_settings);
+        imageHistory = addSwitch(group, R.id.tt_image_history_switch, R.string.tt_image_history_setting,
+                R.drawable.ic_clipboard, ImageClipboardSettings.enabled(this), (button, checked) -> {
+                    if (updatingClipboardSettings) return;
+                    ImageClipboardSettings.setEnabled(this, checked);
+                    updateClipboardSettings();
+                });
+        divider(group);
+        screenshotHistory = addSwitch(group, R.id.tt_screenshot_history_switch,
+                R.string.tt_screenshot_history_setting, R.drawable.ic_clipboard,
+                ImageClipboardSettings.screenshotsEnabled(this), (button, checked) -> {
+                    if (updatingClipboardSettings) return;
+                    ImageClipboardSettings.setScreenshotsEnabled(this, checked);
+                    updateClipboardSettings();
+                    if (checked && !ImageClipboardSettings.hasFullPhotoAccess(this)) requestPhotoAccess();
+                });
+        photoAccess = action(R.string.tt_photo_access_action, accent, surface);
+        photoAccess.setId(R.id.tt_photo_access_button);
+        photoAccess.setOnClickListener(v -> requestPhotoAccess());
+        group.addView(photoAccess, full(0));
+        group.addView(label(R.string.tt_photo_access_note, 14, muted, false), full(4));
+        updateClipboardSettings();
+    }
+
+    private void updateClipboardSettings() {
+        if (photoAccess == null) return;
+        updatingClipboardSettings = true;
+        boolean history = ImageClipboardSettings.enabled(this);
+        boolean capture = ImageClipboardSettings.screenshotsEnabled(this);
+        boolean granted = ImageClipboardSettings.hasFullPhotoAccess(this);
+        imageHistory.setChecked(history);
+        screenshotHistory.setEnabled(history);
+        screenshotHistory.setChecked(capture);
+        photoAccess.setVisibility(history && capture ? View.VISIBLE : View.GONE);
+        photoAccess.setEnabled(!granted);
+        photoAccess.setText(granted ? R.string.tt_photo_access_ready : R.string.tt_photo_access_action);
+        updatingClipboardSettings = false;
+    }
+
+    private void requestPhotoAccess() {
+        String[] permissions = ImageClipboardSettings.photoPermissions();
+        SharedPreferences ui = getPreferences(MODE_PRIVATE);
+        if (ui.getBoolean("requested_photo_access", false)
+                && !shouldShowRequestPermissionRationale(permissions[0])) {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", getPackageName(), null)));
+            return;
+        }
+        ui.edit().putBoolean("requested_photo_access", true).apply();
+        requestPermissions(permissions, PHOTO_ACCESS);
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
+        super.onRequestPermissionsResult(code, permissions, grants);
+        if (code == PHOTO_ACCESS) {
+            ImageClipboardSettings.refresh(this);
+            updateClipboardSettings();
+        }
+    }
+
     private void updateVibrationLabel(TextView amount, SeekBar bar) {
         amount.setText(getString(R.string.tt_percent, bar.getProgress()));
         bar.setContentDescription(getString(R.string.tt_vibration_value, bar.getProgress()));
     }
 
-    private void addSwitch(LinearLayout group, int id, int label, int icon, boolean checked,
+    private Switch addSwitch(LinearLayout group, int id, int label, int icon, boolean checked,
                            CompoundButton.OnCheckedChangeListener listener) {
         Switch toggle = new Switch(this);
         toggle.setId(id);
@@ -450,6 +520,7 @@ public final class SettingsActivity extends Activity {
         toggle.setChecked(checked);
         toggle.setOnCheckedChangeListener(listener);
         group.addView(toggle, full(0));
+        return toggle;
     }
 
     private void updateHeightLabel(TextView value, SeekBar bar) {

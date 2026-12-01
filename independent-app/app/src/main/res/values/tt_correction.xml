@@ -19,8 +19,11 @@
     <string name="tt_learned_count">%1$d개 · 눌러서 등록하거나 제외</string>
     <string name="tt_personal_count">%1$d개 · 규칙 추가 및 편집</string>
     <string name="tt_spell_group">맞춤법</string>
-    <string name="tt_spell_toggle">맞춤법 제안</string>
-    <string name="tt_spell_toggle_body">키보드 위 제안을 누르면 바른 표기로 바꿉니다.</string>
+    <string name="tt_spell_toggle">맞춤법 사전 사용</string>
+    <string name="tt_spell_toggle_body">맞춤법 사전에서 바른 표기를 찾습니다.</string>
+    <item type="id" name="tt_spelling_auto_switch"/>
+    <string name="tt_spelling_auto">맞춤법 자동 교정</string>
+    <string name="tt_spelling_auto_body">띄어쓰기·문장부호·엔터를 누르면 적용합니다. 끄면 툴바에서 직접 선택할 수 있어요.</string>
     <string name="tt_spell_auto_off">이전 버전에서 꺼짐</string>
     <string name="tt_spelling_title">맞춤법 목록</string>
     <string name="tt_spell_count">%1$d개 · 꺼진 항목 %2$d개</string>

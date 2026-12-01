@@ -227,7 +227,14 @@ final class CorrectionSession {
     private void applyExtraVowelRules(String typed) {
         Map<String,String> activeRules = personalAuto ? rules : Collections.emptyMap();
         List<DorokTypo.ExtraVowelFix> extra = DorokTypo.extraVowelFixes(typed, activeRules);
-        if (extra.isEmpty() || (extra.size() < 2 && CorrectionBatch.apply(typed, activeRules).hits.isEmpty())) return;
+        if (extra.isEmpty()) return;
+        if (extra.size() == 1 && CorrectionBatch.apply(typed, activeRules).hits.isEmpty()) {
+            String candidate = extra.get(0).after;
+            // DOROK also finds plausible deletions in valid words. Accept a single deletion only
+            // with independent dictionary evidence and a strong improvement in the original LM.
+            if (KoreanLexicon.attested(typed) || !KoreanLexicon.attested(candidate)
+                    || DorokTypo.score(candidate) - DorokTypo.score(typed) < 15.0) return;
+        }
         CorrectionBatch.Result result = CorrectionBatch.apply(extra.get(extra.size() - 1).after, activeRules);
         original = typed;
         replacement = result.text;
@@ -256,12 +263,13 @@ final class CorrectionSession {
                     applyExtraVowelRules(typed);
             }
         }
-        if (replacement == null && ownWord && adapter.page() == EditorPolicy.Page.KOREAN && !separator.isEmpty()) {
+        if (replacement == null && ownWord && adapter.page() == EditorPolicy.Page.KOREAN) {
             spelling = SpellBook.suggest(context, typed);
             if (spelling != null) {
                 original = typed;
                 candidateStart = start;
                 replacement = spelling.replacement;
+                autoEligible = SpellBook.automatic(context) && spellingCanAutoApply(typed, ic);
             }
         }
         boolean changed = replacement != null && autoEligible && apply(adapter, ic, false);
@@ -277,6 +285,28 @@ final class CorrectionSession {
             trailing = separator;
         } else resetTrace();
         return redraw;
+    }
+
+    private boolean spellingCanAutoApply(String word, InputConnection ic) {
+        // The bare form can also be the verb 배다 as in '냄새가 배게'. Preserve ambiguous
+        // running prose and let the user tap the candidate; the noun with a particle is explicit.
+        if (!"배게".equals(word) || start == 0) return true;
+        if (ic == null) return false;
+        int lookback = Math.min(start, 32);
+        CharSequence tail = ic.getTextBeforeCursor(lookback + word.length(), 0);
+        if (tail == null || tail.length() != lookback + word.length()) return false;
+        String before = tail.subSequence(0, lookback).toString();
+        int end = before.length();
+        while (end > 0 && (before.charAt(end - 1) == ' ' || before.charAt(end - 1) == '\t')) end--;
+        if (end == 0) return lookback == start;
+        if ("\n.!?…".indexOf(before.charAt(end - 1)) >= 0) return true;
+        int index = end;
+        while (index > 0 && Character.isLetter(before.charAt(index - 1))) index--;
+        switch (before.substring(index, end)) {
+            case "새": case "이": case "그": case "저": case "내": case "제": case "우리":
+            case "푹신한": case "부드러운": case "딱딱한": case "낮은": case "높은": return true;
+            default: return false;
+        }
     }
 
     private boolean apply(EditorAdapter adapter, InputConnection ic, boolean manual) {

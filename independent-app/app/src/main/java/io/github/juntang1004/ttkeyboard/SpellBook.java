@@ -168,6 +168,14 @@ public final class SpellBook {
         prefs(context).edit().putBoolean(ACTIVE, active).apply();
     }
 
+    public static boolean automatic(Context context) {
+        return prefs(context).getBoolean("automatic", true);
+    }
+
+    public static void setAutomatic(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean("automatic", enabled).apply();
+    }
+
     public static boolean enabled(Context context, String id) {
         return !prefs(context).getBoolean(OFF + id, false);
     }

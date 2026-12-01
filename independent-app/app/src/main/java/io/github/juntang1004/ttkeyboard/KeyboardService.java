@@ -2,6 +2,7 @@ package io.github.juntang1004.ttkeyboard;
 
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.inputmethodservice.InputMethodService;
 import android.os.SystemClock;
 import android.view.KeyCharacterMap;
@@ -10,6 +11,7 @@ import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.Toast;
 
 /**
  * IME entry point. CorrectionSession keeps a bounded, transient keystroke window for
@@ -18,6 +20,8 @@ import android.view.inputmethod.InputMethodManager;
 public final class KeyboardService extends InputMethodService implements KeyboardPanel.Listener {
     private final EditorAdapter adapter = new EditorAdapter(new ConnectionEditor(), SystemClock::uptimeMillis);
     private KeyboardPanel panel;
+    private ImageClipboardController imageClipboard;
+    private Uri clipboardChipUri;
     private final CorrectionSession corrections = new CorrectionSession();
     private boolean assistanceAllowed;
     private boolean processingKey;
@@ -38,6 +42,8 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         TypingOptions.rulePrefs(this).registerOnSharedPreferenceChangeListener(typingChanged);
         KeyFeedback.acquire(this);
         KoreanLexicon.preload(this);
+        imageClipboard = new ImageClipboardController(this);
+        imageClipboard.setOnChangedListener(this::refreshClipboardChip);
     }
 
     @Override
@@ -59,6 +65,9 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     @Override
     public void onStartInput(EditorInfo info, boolean restarting) {
         super.onStartInput(info, restarting);
+        imageClipboard.setActive(false);
+        imageClipboard.setEditor(info);
+        if (panel != null) panel.closeImageClipboard();
         assistanceAllowed = info != null && EditorPolicy.allowsTypingAssistance(info.inputType, info.imeOptions);
         configureCorrections();
         if (panel != null) panel.setPrivateField(!assistanceAllowed);
@@ -77,11 +86,14 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     @Override
     public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info, restarting);
+        imageClipboard.setActive(assistanceAllowed);
         refresh();
     }
 
     @Override
     public void onFinishInputView(boolean finishingInput) {
+        imageClipboard.setActive(false);
+        if (panel != null) panel.closeImageClipboard();
         if (panel != null && assistanceAllowed) panel.finishTouchInput();
         corrections.clear();
         if (panel != null) panel.cancelKeyRepeats();
@@ -91,6 +103,8 @@ public final class KeyboardService extends InputMethodService implements Keyboar
 
     @Override
     public void onFinishInput() {
+        imageClipboard.finishEditor();
+        if (panel != null) panel.closeImageClipboard();
         if (panel != null && assistanceAllowed) panel.finishTouchInput();
         assistanceAllowed = false;
         if (panel != null) panel.setPrivateField(true);
@@ -116,6 +130,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
 
     @Override
     public void onDestroy() {
+        imageClipboard.destroy();
         if (appearance != null) appearance.unregisterOnSharedPreferenceChangeListener(appearanceChanged);
         TypingOptions.prefs(this).unregisterOnSharedPreferenceChangeListener(typingChanged);
         TypingOptions.rulePrefs(this).unregisterOnSharedPreferenceChangeListener(typingChanged);
@@ -138,6 +153,22 @@ public final class KeyboardService extends InputMethodService implements Keyboar
 
     @Override
     public void onTouchKey(String key, String alternative, float x, float y, boolean landscape) {
+        if ("@voice".equals(key)) {
+            if (assistanceAllowed) {
+                prepareToolbarAction();
+                VoiceInput.switchToVoice(this);
+            }
+            return;
+        }
+        if ("@pasteimage".equals(key)) {
+            Uri recent = clipboardChipUri;
+            if (assistanceAllowed && recent != null) {
+                prepareToolbarAction();
+                if (!imageClipboard.paste(recent)) Toast.makeText(this,
+                        R.string.tt_image_paste_unavailable, Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
         if ("@settings".equals(key)) {
             corrections.clear();
             openSettings();
@@ -177,7 +208,30 @@ public final class KeyboardService extends InputMethodService implements Keyboar
             panel.setSourceTextPage(adapter.textPage());
             panel.show(adapter.page(), adapter.shifted(), adapter.capsLocked(), actionLabel, adapter.secondSymbols());
             panel.setSuggestion(assistanceAllowed ? corrections.label() : null);
+            refreshClipboardChip();
         }
+    }
+
+    @Override public View createImageClipboardPanel(Runnable close) {
+        if (!assistanceAllowed) return null;
+        prepareToolbarAction();
+        return imageClipboard.createPanel(close);
+    }
+
+    private void prepareToolbarAction() {
+        adapter.flush();
+        corrections.clear();
+        if (panel != null) {
+            panel.clearTouchContext();
+            panel.setSuggestion(null);
+        }
+    }
+
+    private void refreshClipboardChip() {
+        if (panel == null) return;
+        Uri latest = assistanceAllowed ? imageClipboard.latest() : null;
+        clipboardChipUri = latest != null && imageClipboard.canPaste(latest) ? latest : null;
+        panel.setRecentClipboardImage(clipboardChipUri == null ? null : imageClipboard.latestThumbnail());
     }
 
     private void openSettings() {

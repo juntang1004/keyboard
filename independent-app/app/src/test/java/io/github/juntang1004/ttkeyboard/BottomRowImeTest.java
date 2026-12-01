@@ -419,6 +419,51 @@ public class BottomRowImeTest {
         assertEquals("장곡 가기 ", text());
     }
 
+    @Test public void originalModelCorrectsOneAccidentalVowelWithoutPersonalRules() throws Exception {
+        openPlain();
+        assertTrue(TypingOptions.rules(service).isEmpty());
+        typeWith("ㅎㅏㄱㅠㄱㅛ", null);
+        assertEquals("하규교", text());
+        boundary("space");
+        assertEquals("학교 ", text());
+        tap("@backspace");
+        assertEquals("하규교 ", text());
+
+        openPlain();
+        typeWith("ㅎㅏㄱㄱㅛ", null);
+        boundary("space");
+        assertEquals("학교 ", text());
+    }
+
+    @Test public void singleVowelCorrectionAlsoGeneralizesToOtherDictionaryWords() throws Exception {
+        openPlain();
+        typeWith("ㄱㅣㅁㅠㅊㅣ", null);
+        boundary("space");
+        assertEquals("김치 ", text());
+        typeWith("ㅈㅓㅁㅠㅅㅣㅁ", null);
+        boundary("space");
+        assertEquals("김치 점심 ", text());
+    }
+
+    @Test public void pillowNounAndVerbAreDistinguishedAtTheBoundary() throws Exception {
+        openPlain();
+        typeWith("ㅂㅐㄱㅔ", null);
+        boundary("space");
+        assertEquals("베개 ", text());
+        tap("@backspace");
+        assertEquals("배게 ", text());
+        openPlain();
+        typeWith("ㄴㅐㅁㅅㅐㄱㅏ", null);
+        boundary("space");
+        typeWith("ㅂㅐㄱㅔ", null);
+        boundary("space");
+        assertEquals("냄새가 배게 ", text());
+        openPlain();
+        typeWith("ㅂㅐㄱㅔㄹㅡㄹ", null);
+        boundary(".");
+        assertEquals("베개를.", text());
+    }
+
     @Test public void registeredRuleAndOriginalExtraVowelCorrectionsAreUndoneTogether() throws Exception {
         TypingOptions.addRule(service, "고ㅓ", "과");
         openPlain();

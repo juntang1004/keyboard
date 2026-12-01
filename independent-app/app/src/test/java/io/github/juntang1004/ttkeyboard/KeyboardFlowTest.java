@@ -482,9 +482,9 @@ public class KeyboardFlowTest {
         KeyboardOptions.setNumberRow(settings, true);
         KeyboardPanel panel = new KeyboardPanel(settings, key -> {});
         panel.show(EditorPolicy.Page.KOREAN, false, false, "↵", false);
+        panel.setPrivateField(false);
         measurePanel(panel, 1080, 2153);
         writePng(dir, "keyboard-light.png", panel);
-        panel.setPrivateField(false);
         panel.setSuggestion("되게");
         measurePanel(panel, 1080, 2153);
         View chip = findKey(panel, "교정 제안 적용");
@@ -493,6 +493,12 @@ public class KeyboardFlowTest {
         chip.getDrawingRect(area);
         panel.offsetDescendantRectToMyCoords(chip, area);
         assertEquals(panel.getWidth() / 2, area.centerX(), 2);
+        View mic = findKey(panel, "음성 입력");
+        assertNotNull(mic);
+        Rect micArea = new Rect();
+        mic.getDrawingRect(micArea);
+        panel.offsetDescendantRectToMyCoords(mic, micArea);
+        assertTrue(mic.getVisibility() == View.VISIBLE && micArea.left >= area.right && micArea.width() > 0);
         assertNull(findKey(panel, "교정 제안 닫기"));
         writePng(dir, "keyboard-suggestion.png", panel);
         panel.setSuggestion(null);
@@ -526,6 +532,7 @@ public class KeyboardFlowTest {
         KeyboardOptions.setNumberRow(settings, true);
         KeyboardPanel panel = new KeyboardPanel(settings, key -> {});
         panel.show(EditorPolicy.Page.KOREAN, false, false, "↵", false);
+        panel.setPrivateField(false);
         measurePanel(panel, 640, 320);
         writePng(dir, "keyboard-landscape.png", panel);
     }

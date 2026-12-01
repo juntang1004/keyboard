@@ -173,6 +173,7 @@ public class CorrectionFlowTest {
     }
 
     @Test public void spellingIsSuggestedOnBoundaryAndRemainsAvailableAfterUndo() {
+        SpellBook.setAutomatic(service, false);
         TypingOptions.setSuggestions(service,false);
         open(InputType.TYPE_CLASS_TEXT,0);
         type("ㄷㅗㅣㅇㅛ");
@@ -201,6 +202,7 @@ public class CorrectionFlowTest {
     }
 
     @Test public void disablingDisplayedSpellingRulePreventsStaleAcceptance() {
+        SpellBook.setAutomatic(service, false);
         open(InputType.TYPE_CLASS_TEXT,0);
         type("ㄷㅗㅣㅇㅛ");
         service.onKey("@space");

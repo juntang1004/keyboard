@@ -26,6 +26,9 @@ final class SketchPanel extends LinearLayout {
 
     private final float density;
     private final Paper paper;
+    private final LinearLayout palette;
+    private final TextView colorButton;
+    private final GradientDrawable swatch = new GradientDrawable();
     private final TextView done;
     private final View cancel;
     private final Choice[] widths = new Choice[DIAMETERS.length];
@@ -33,8 +36,9 @@ final class SketchPanel extends LinearLayout {
     private int widthIndex, colorIndex;
     private boolean saving;
 
-    SketchPanel(Context context, int bg, int key, int text, int selected, View cancel, TextView done) {
+    SketchPanel(Context context, int bg, int key, int text, int selected, TextView colorButton, View cancel, TextView done) {
         super(context);
+        this.colorButton = colorButton;
         this.cancel = cancel;
         this.done = done;
         density = getResources().getDisplayMetrics().density;
@@ -69,13 +73,13 @@ final class SketchPanel extends LinearLayout {
         paper.setContentDescription("스케치 캔버스");
         frame.addView(paper, new FrameLayout.LayoutParams(-1, -1));
 
-        LinearLayout palette = new LinearLayout(context);
+        palette = new LinearLayout(context);
         palette.setBackground(rounded(key));
         palette.setElevation(dp(2));
         palette.setPadding(dp(2), 0, dp(2), 0);
         palette.setClickable(true);
-        FrameLayout.LayoutParams paletteLp = new FrameLayout.LayoutParams(-2, dp(32), Gravity.TOP | Gravity.RIGHT);
-        paletteLp.setMargins(dp(4), dp(4), dp(4), 0);
+        FrameLayout.LayoutParams paletteLp = new FrameLayout.LayoutParams(-2, dp(36), Gravity.BOTTOM | Gravity.LEFT);
+        paletteLp.setMargins(dp(4), 0, dp(4), dp(4));
         frame.addView(palette, paletteLp);
         for (int i = 0; i < colors.length; i++) {
             final int index = i;
@@ -83,13 +87,22 @@ final class SketchPanel extends LinearLayout {
             choice.setContentDescription(INK_NAMES[i]);
             choice.setOnClickListener(v -> selectColor(index));
             colors[i] = choice;
-            palette.addView(choice, new LayoutParams(dp(29), -1));
+            palette.addView(choice, new LayoutParams(dp(32), -1, 1));
         }
 
         LinearLayout actions = new LinearLayout(context);
         LayoutParams row = new LayoutParams(-1, dp(36));
         row.topMargin = dp(3);
         body.addView(actions, row);
+        swatch.setShape(GradientDrawable.OVAL);
+        swatch.setStroke(dp(1), text);
+        swatch.setBounds(0, 0, dp(14), dp(14));
+        colorButton.setCompoundDrawables(swatch, null, null, null);
+        colorButton.setCompoundDrawablePadding(dp(4));
+        colorButton.setPadding(dp(7), 0, dp(4), 0);
+        LayoutParams colorLp = new LayoutParams(0, -1, 1.3f);
+        colorLp.rightMargin = dp(4);
+        actions.addView(colorButton, colorLp);
         LayoutParams cancelLp = new LayoutParams(0, -1, 1);
         cancelLp.rightMargin = dp(4);
         actions.addView(cancel, cancelLp);
@@ -117,6 +130,18 @@ final class SketchPanel extends LinearLayout {
     private void selectColor(int index) {
         colorIndex = index;
         for (int i = 0; i < colors.length; i++) colors[i].setSelected(i == index);
+        swatch.setColor(INKS[index]);
+        colorButton.setContentDescription("색선택 · " + INK_NAMES[index]);
+        setPaletteOpen(false);
+    }
+
+    void togglePalette() {
+        if (!saving) setPaletteOpen(palette.getVisibility() != View.VISIBLE);
+    }
+
+    private void setPaletteOpen(boolean open) {
+        palette.setVisibility(open ? View.VISIBLE : View.GONE);
+        colorButton.setSelected(open);
     }
 
     private void updateDone() {
@@ -126,10 +151,7 @@ final class SketchPanel extends LinearLayout {
     }
 
     void reset() {
-        saving = false;
-        cancel.setEnabled(true);
-        for (Choice choice : widths) choice.setEnabled(true);
-        for (Choice choice : colors) choice.setEnabled(true);
+        setSaving(false);
         paper.strokes.clear();
         paper.active = null;
         paper.invalidate();
@@ -139,19 +161,21 @@ final class SketchPanel extends LinearLayout {
     }
 
     void resumeAfterFailure() {
-        saving = false;
-        cancel.setEnabled(true);
-        for (Choice choice : widths) choice.setEnabled(true);
-        for (Choice choice : colors) choice.setEnabled(true);
+        setSaving(false);
         updateDone();
+    }
+
+    private void setSaving(boolean saving) {
+        this.saving = saving;
+        colorButton.setEnabled(!saving);
+        cancel.setEnabled(!saving);
+        for (Choice choice : widths) choice.setEnabled(!saving);
+        if (saving) setPaletteOpen(false);
     }
 
     Drawing takeDrawing() {
         if (saving || paper.strokes.isEmpty() || paper.getWidth() <= 0 || paper.getHeight() <= 0) return null;
-        saving = true;
-        cancel.setEnabled(false);
-        for (Choice choice : widths) choice.setEnabled(false);
-        for (Choice choice : colors) choice.setEnabled(false);
+        setSaving(true);
         paper.active = null;
         paper.invalidate();
         updateDone();

@@ -437,6 +437,7 @@ public final class Ext {
         clipPanel.setVisibility(View.GONE);
         stack.addView(clipPanel, new FrameLayout.LayoutParams(-1, -1));
         sketchPanel = new SketchPanel(c, cBg, cKey, cText, toolFill(),
+                btn(c, "색선택", 13, cKey, () -> sketchPanel.togglePalette()),
                 btn(c, "취소", 14, cKey, Ext::closeSketch), btn(c, "완료", 14, toolFill(), Ext::saveSketch));
         sketchPanel.setVisibility(View.GONE);
         stack.addView(sketchPanel, new FrameLayout.LayoutParams(-1, -1));

@@ -997,7 +997,6 @@ public final class SettingsUi {
         switchRow(c, "클립보드 기록", "복사한 글과 이미지를 최근 30개까지 저장해요",
                 prefs.getClipboard(), on -> {
                     AutoScreenshots.reset(a);
-                    ScreenshotFolder.resetScanWindow(a);
                     prefs.setClipboard(on);
                     AutoScreenshots.refresh(a);
                     show("clip", false);
@@ -1024,21 +1023,10 @@ public final class SettingsUi {
                     });
             note(b, "자동 저장을 켜면 새 스크린샷을 키보드에 복사해요. 보관된 이미지는 갤러리에서 지워도 붙여넣을 수 있어요.");
         }
-        String folder = ScreenshotFolder.getFolderLabel(a);
-        Runnable refreshFolder = () -> {
-            if ("clip".equals(current()) && b.isAttachedToWindow()) show("clip", false);
-        };
-        if (folder != null) {
-            b.addView(ghostBtn("기존 폴더 연결 해제 · " + folder, text, () -> {
-                ScreenshotFolder.disconnect(a);
-                refreshFolder.run();
-            }), mlp(-1, -2, 0, 10, 0, 0));
-        }
         note(b, "키보드 위 📋 클립 버튼이나 !#1 키를 길게 누르면 기록이 열려요. 비밀번호처럼 '민감'으로 표시된 복사는 저장하지 않아요.");
         int count = MixedClips.items(a).size();
         TextView clr = ghostBtn("클립보드 기록 모두 지우기" + (count > 0 ? " (" + count + "개)" : ""), Color.parseColor("#E5484D"), () -> {
             AutoScreenshots.reset(a);
-            ScreenshotFolder.resetScanWindow(a);
             MixedClips.clear(a);
             Toast.makeText(a, "클립보드 기록을 지웠어요", Toast.LENGTH_SHORT).show();
             show("clip", false);

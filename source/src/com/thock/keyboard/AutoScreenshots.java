@@ -30,6 +30,9 @@ import java.util.concurrent.Executors;
 /** Copies newly published screenshot images from the shared media index. */
 public final class AutoScreenshots extends JobService {
     private static final Uri IMAGES = Media.EXTERNAL_CONTENT_URI;
+    // Notifications can name a concrete volume or its Files collection, while the query
+    // uses the merged external Images collection. Watch the common MediaStore ancestor.
+    private static final Uri MEDIA_CHANGES = Uri.parse("content://" + android.provider.MediaStore.AUTHORITY);
     private static final int JOB = 8314;
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static final Executor worker = Executors.newSingleThreadExecutor();
@@ -70,6 +73,16 @@ public final class AutoScreenshots extends JobService {
     /** Keep observing with the application context when the IME window closes. */
     static void refresh(Context context) {
         Context c = context.getApplicationContext();
+        // An update keeps the old persisted picker grant until the app releases it.
+        SharedPreferences legacy = c.getSharedPreferences("screenshot_folder", MODE_PRIVATE);
+        String tree = legacy.getString("tree", null);
+        if (tree != null) {
+            try {
+                c.getContentResolver().releasePersistableUriPermission(android.net.Uri.parse(tree),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (SecurityException alreadyReleased) { /* The user may have revoked it. */ }
+            legacy.edit().clear().apply();
+        }
         JobScheduler jobs = c.getSystemService(JobScheduler.class);
         if (!active(c)) {
             if (observer != null) c.getContentResolver().unregisterContentObserver(observer);
@@ -81,10 +94,20 @@ public final class AutoScreenshots extends JobService {
             observer = new ContentObserver(main) {
                 @Override public void onChange(boolean self, Uri uri) { enqueue(c); }
             };
-            c.getContentResolver().registerContentObserver(IMAGES, true, observer);
+            c.getContentResolver().registerContentObserver(MEDIA_CHANGES, true, observer);
         }
-        if (jobs.getPendingJob(JOB) == null) schedule(c);
+        JobInfo job = jobs.getPendingJob(JOB);
+        if (job == null || job.getTriggerContentUris() == null
+                || job.getTriggerContentUris().length != 1
+                || !MEDIA_CHANGES.equals(job.getTriggerContentUris()[0].getUri())) schedule(c);
         enqueue(c);
+    }
+
+    static boolean checkRecent(Context context) {
+        Context c = context.getApplicationContext();
+        if (!active(c)) return false;
+        enqueue(c);
+        return true;
     }
 
     private static void enqueue(Context c) {
@@ -98,7 +121,7 @@ public final class AutoScreenshots extends JobService {
 
     private static void schedule(Context c) {
         JobInfo job = new JobInfo.Builder(JOB, new ComponentName(c, AutoScreenshots.class))
-                .addTriggerContentUri(new JobInfo.TriggerContentUri(IMAGES,
+                .addTriggerContentUri(new JobInfo.TriggerContentUri(MEDIA_CHANGES,
                         JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS))
                 .setTriggerContentUpdateDelay(500).setTriggerContentMaxDelay(1000).build();
         c.getSystemService(JobScheduler.class).schedule(job);

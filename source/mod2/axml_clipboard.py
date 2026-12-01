@@ -1,4 +1,4 @@
-"""Add the private image provider and screenshot-folder picker to the base manifest."""
+"""Add the private image provider and automatic screenshot components to the base manifest."""
 import struct
 import sys
 from pathlib import Path
@@ -55,13 +55,12 @@ def patch(src, dest):
     provider = element('provider', common('ClipImages') + [
         attr('authorities', 0x01010018, 'com.thock.keyboard.clipimages'),
         attr('grantUriPermissions', 0x0101001b, True)])
-    picker = element('activity', common('ScreenshotFolder'))
     permission_activity = element('activity', common('AutoScreenshots$PermissionActivity'))
     job = element('service', [
         attr('name', 0x01010003, 'com.thock.keyboard.AutoScreenshots'),
         attr('permission', 0x01010006, 'android.permission.BIND_JOB_SERVICE'),
         attr('exported', 0x01010010, True)])
-    chunks[end_app:end_app] = [provider, picker, permission_activity, job]
+    chunks[end_app:end_app] = [provider, permission_activity, job]
     start_app = next(i for i, ch in enumerate(chunks)
                      if u16(ch, 0) == 0x102 and strings[u32(ch, 20)] == 'application')
     permissions = []

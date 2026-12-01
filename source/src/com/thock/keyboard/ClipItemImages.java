@@ -19,7 +19,7 @@ import java.util.List;
 
 /** Image representations supplied by note editors and Android share intents. */
 final class ClipItemImages {
-    static LinkedHashSet<Uri> sources(Context c, ClipData.Item item) {
+    static LinkedHashSet<Uri> sources(Context c, ClipData.Item item, boolean declaresHtml) {
         LinkedHashSet<Uri> result = new LinkedHashSet<>();
         addDirect(result, item.getUri());
         Intent intent = item.getIntent();
@@ -35,14 +35,16 @@ final class ClipItemImages {
                     if (u instanceof Uri) addGranted(c, result, (Uri) u);
             }
         }
+        CharSequence text = item.getText();
         String html = item.getHtmlText();
+        if (html == null && declaresHtml && text != null && text.length() <= 1024 * 1024)
+            html = text.toString();
         if (html != null && html.length() <= 1024 * 1024) {
             Html.fromHtml(html, Html.FROM_HTML_MODE_COMPACT, src -> {
                 addSource(c, result, src);
                 return null;
             }, null);
         }
-        CharSequence text = item.getText();
         if (text != null && text.length() <= 1024 * 1024) {
             String value = text.toString();
             if (value.startsWith("content://") || value.startsWith("data:image/"))
@@ -61,15 +63,51 @@ final class ClipItemImages {
     }
 
     private static void addGranted(Context c, LinkedHashSet<Uri> result, Uri uri) {
-        if (uri != null && "content".equals(uri.getScheme())
-                && c.checkUriPermission(uri, Process.myPid(), Process.myUid(),
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED)
+        if (uri == null || !"content".equals(uri.getScheme()) || uri.getAuthority() == null) return;
+        if (c.checkUriPermission(uri, Process.myPid(), Process.myUid(),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED) {
             result.add(uri);
+            return;
+        }
+        String authority = providerName(uri);
+        if (authority == null) return;
+        // A media image may be shared inside HTML. Android enforces the keyboard's media
+        // read permission on the original URI, including selected-photo and profile limits.
+        java.util.List<String> path = uri.getPathSegments();
+        if (android.provider.MediaStore.AUTHORITY.equals(authority) && path.size() == 4
+                && "images".equals(path.get(1)) && "media".equals(path.get(2))
+                && android.text.TextUtils.isDigitsOnly(path.get(3))) {
+            result.add(uri);
+            return;
+        }
+        android.content.pm.ProviderInfo provider = c.getPackageManager().resolveContentProvider(authority, 0);
+        if (provider == null || !provider.exported || provider.readPermission != null
+                || provider.applicationInfo.uid == Process.myUid()) return;
+        if (provider.pathPermissions != null) {
+            for (android.content.pm.PathPermission rule : provider.pathPermissions) {
+                if (rule.getReadPermission() != null && rule.match(uri.getPath())) return;
+            }
+        }
+        // PackageManager takes a provider name. ContentResolver takes the original URI,
+        // including the Android user qualifier. Only the system can authorize the open.
+        result.add(uri);
+    }
+
+    static String providerName(Uri uri) {
+        String authority = uri.getEncodedAuthority();
+        if (authority == null || authority.isEmpty()) return null;
+        int at = authority.indexOf('@');
+        if (authority.indexOf(':') >= 0 || authority.indexOf('%') >= 0) return null;
+        if (at < 0) return authority;
+        if (at == 0 || at == authority.length() - 1 || at != authority.lastIndexOf('@')) return null;
+        for (int i = 0; i < at; i++)
+            if (authority.charAt(i) < '0' || authority.charAt(i) > '9') return null;
+        return authority.substring(at + 1);
     }
 
     private static void addSource(Context c, LinkedHashSet<Uri> result, String src) {
         if (src == null || src.isEmpty()) return;
-        Uri uri = Uri.parse(src);
+        Uri uri = Uri.parse(src).normalizeScheme();
         if (src.startsWith("data:image/") && src.length() <= 1024 * 1024) result.add(uri);
         else addGranted(c, result, uri);
     }

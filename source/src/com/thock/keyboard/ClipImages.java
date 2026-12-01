@@ -100,7 +100,8 @@ public class ClipImages extends ContentProvider {
             File f = fileFor(ctx, src);
             return (f != null && f.isFile()) ? canonical(f.getName()) : null;
         }
-        if (isOwnPackageAuthority(ctx, auth)) return null;
+        String provider = ClipItemImages.providerName(src);
+        if (provider == null || isOwnPackageAuthority(ctx, provider)) return null;
         ContentResolver resolver = ctx.getContentResolver();
         try (InputStream in = resolver.openInputStream(src)) {
             Uri result = storeStream(ctx, in);
@@ -337,7 +338,7 @@ public class ClipImages extends ContentProvider {
         return d;
     }
 
-    private static boolean isOwnPackageAuthority(Context ctx, String auth) {
+    static boolean isOwnPackageAuthority(Context ctx, String auth) {
         try {
             for (String a : auth.split(";")) {
                 ProviderInfo pi = ctx.getPackageManager().resolveContentProvider(a, PackageManager.MATCH_DISABLED_COMPONENTS);

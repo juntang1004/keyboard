@@ -381,8 +381,11 @@ public final class Ext {
             @Override protected void onWindowVisibilityChanged(int visibility) {
                 super.onWindowVisibilityChanged(visibility);
                 if (svc != s) return;
-                H.removeCallbacks(scanScreenshots);
-                if (visibility == View.VISIBLE) { H.post(Ext::readPrimaryClip); H.post(scanScreenshots); }
+                H.removeCallbacks(pollScreenshots);
+                if (visibility == View.VISIBLE) {
+                    H.post(Ext::readPrimaryClip);
+                    H.post(pollScreenshots);
+                }
             }
         };
         outer.setOrientation(LinearLayout.VERTICAL);
@@ -571,6 +574,8 @@ public final class Ext {
         bar.setPadding(dp(6), dp(2), dp(6), 0);
         tbEdit = iconBtn(c, LineIcon.PENCIL, Ext::onToolEdit, false);
         tbClip = iconBtn(c, LineIcon.CLIPBOARD, Ext::onToolClip, false);
+        tbClip.setContentDescription("클립보드 · 길게 눌러 복사 진단");
+        tbClip.setOnLongClickListener(v -> { ClipboardCheck.show(v); return true; });
         tbMsg = iconBtn(c, LineIcon.MESSAGE, Ext::onToolMsg, false);
         bar.addView(tbEdit, tbCell());
         bar.addView(tbMsg, tbCell());
@@ -794,12 +799,12 @@ public final class Ext {
     private static MixedClips.Item chipImage;
     private static android.content.ClipboardManager clipMgr;
     private static android.content.ClipboardManager.OnPrimaryClipChangedListener clipListener;
-    private static final Runnable scanScreenshots = new Runnable() {
-        public void run() {
-            if (svc == null || toolbar == null || toolbar.getWindowVisibility() != View.VISIBLE
-                    || !toolbar.isAttachedToWindow()) return;
-            ScreenshotFolder.scan(svc);
-            H.postDelayed(this, 2500);
+
+    private static final Runnable pollScreenshots = new Runnable() {
+        @Override public void run() {
+            if (svc == null || toolbar == null
+                    || toolbar.getWindowVisibility() != View.VISIBLE || !toolbar.isAttachedToWindow()) return;
+            if (AutoScreenshots.checkRecent(svc)) H.postDelayed(this, 3000);
         }
     };
 
@@ -847,7 +852,7 @@ public final class Ext {
         List<MixedClips.Item> entries = MixedClips.items(svc);
         if (!sensitiveClip && !entries.isEmpty()) {
             MixedClips.Item first = entries.get(0);
-            if (first.image && (primaryTime > 0 || first.fromFolder)
+            if (first.image && (primaryTime > 0 || first.screenshot)
                     && first.time >= primaryTime && acceptsImage(first)) image = first;
         }
         boolean show = opt("tb_clipchip") && opt("tb_clip") && !isVisible(tbFix)
@@ -1019,6 +1024,7 @@ public final class Ext {
         boolean was = clipOpen();
         closeTools();
         if (!was && clipPanel != null) {
+            AutoScreenshots.checkRecent(svc);
             readPrimaryClip();
             finishComposing();
             int height = Math.max(stackRef.getHeight(), rootRef.getHeight());

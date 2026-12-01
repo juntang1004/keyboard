@@ -14,6 +14,7 @@ public final class LineIcon extends Drawable {
     public static final int SOUND = 0, HAPTIC = 1, KEYBOARD = 2, THEME = 3, CLIPBOARD = 4, BACK = 5, CHEVRON = 6, PLAY = 7, BKSP = 8, ENTER = 9, SPACEBAR = 10, SMILE = 11, SHIFT = 12, SHIFT_LOCK = 13, PENCIL = 14, MESSAGE = 15, TRI_LEFT = 16, TRI_RIGHT = 17, SWAP = 18, TRI_UP = 19, TRI_DOWN = 20, GEAR = 21, MIC = 22, SEARCH = 23, CLOCK = 24, CLOSE = 25, ROBOT = 26;
 
     private final int type;
+    public static final int SKETCH = 27;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
@@ -125,6 +126,13 @@ public final class LineIcon extends Drawable {
                 c.drawPath(path, p);
                 c.drawLine(7.5f, 8, 16.5f, 8, p);
                 c.drawLine(7.5f, 12, 13, 12, p);
+                break;
+            case SKETCH:
+                path.moveTo(2.5f, 15.5f);
+                path.cubicTo(5, 17, 7.5f, 5, 11, 5);
+                path.cubicTo(15.5f, 5, 7, 20, 11.5f, 20);
+                path.cubicTo(15, 20, 17.5f, 8, 21.5f, 10.5f);
+                c.drawPath(path, p);
                 break;
             case TRI_LEFT:
                 path.moveTo(17, 5); path.lineTo(17, 19); path.lineTo(6, 12); path.close();

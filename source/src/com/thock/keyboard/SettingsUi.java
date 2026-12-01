@@ -925,6 +925,8 @@ public final class SettingsUi {
         divider(tb);
         switchRow(tb, "클립보드", "복사한 글 기록", ext().getBoolean("tb_clip", true), on -> ext().edit().putBoolean("tb_clip", on).apply());
         divider(tb);
+        switchRow(tb, "스케치", "키보드에 손으로 그린 그림을 클립보드에 복사해요", ext().getBoolean("tb_sketch", true), on -> ext().edit().putBoolean("tb_sketch", on).apply());
+        divider(tb);
         switchRow(tb, "최근 복사 바로 붙여넣기", "클립보드 아이콘 옆에 방금 복사한 글 앞 5자를 보여주고, 누르면 바로 붙여넣어요", ext().getBoolean("tb_clipchip", true), on -> ext().edit().putBoolean("tb_clipchip", on).apply());
         divider(tb);
         switchRow(tb, "음성 입력", "마이크 버튼을 누르면 고르는 창 없이 바로 Google 음성 입력으로 바뀌어요", ext().getBoolean("tb_mic", true), on -> ext().edit().putBoolean("tb_mic", on).apply());

@@ -19,6 +19,8 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputContentInfo;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
@@ -33,7 +35,7 @@ import java.util.regex.Pattern;
  * Private store + read-only provider for clipboard images.
  * Files live in noBackupFilesDir/clipimages/&lt;sha256&gt;.&lt;ext&gt; and are served as
  * content://com.thock.keyboard.clipimages/img/&lt;sha256&gt;.&lt;ext&gt;.
- * Provider is not exported; receivers get access only via commitContent URI grants.
+ * The provider is not exported. Android grants read access through the clipboard or commitContent.
  */
 public class ClipImages extends ContentProvider {
     public static final String AUTHORITY = "com.thock.keyboard.clipimages";
@@ -42,6 +44,7 @@ public class ClipImages extends ContentProvider {
     private static final String SEG = "img";
     private static final Pattern NAME = Pattern.compile("^[0-9a-f]{64}\\.(png|jpg|gif|webp|heif|avif|bmp)$");
     private static final Object LOCK = new Object();
+    private static String pendingSketch; // one sketch export at a time
 
     // ---------------- provider ----------------
 
@@ -124,6 +127,16 @@ public class ClipImages extends ContentProvider {
     }
 
     static Uri storeStream(Context ctx, InputStream in) throws IOException {
+        return storeStream(ctx, in, false);
+    }
+
+    static Uri storeSketch(Context ctx, Bitmap bitmap) throws IOException {
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, png)) return null;
+        return storeStream(ctx, new ByteArrayInputStream(png.toByteArray()), true);
+    }
+
+    private static Uri storeStream(Context ctx, InputStream in, boolean sketch) throws IOException {
         if (in == null) return null;
         File dir = dir(ctx);
         if (dir == null) return null;
@@ -169,9 +182,11 @@ public class ClipImages extends ContentProvider {
             String name = hex(md.digest()) + "." + ext;
             File dst = new File(dir, name);
             synchronized (LOCK) {
-                if (dst.isFile()) return canonical(name);          // dedup
-                if (!tmp.renameTo(dst)) return null;               // atomic in same dir
-                keep = true;
+                if (!dst.isFile()) {
+                    if (!tmp.renameTo(dst)) return null;           // atomic in same dir
+                    keep = true;
+                }
+                if (sketch) pendingSketch = name;
             }
             return canonical(name);
         } finally {
@@ -265,17 +280,18 @@ public class ClipImages extends ContentProvider {
     /** Sends the image to the current editor with a temporary read grant. */
     public static boolean paste(InputMethodService ims, Uri uri) {
         if (ims == null) return false;
-        File f = fileFor(ims, uri);
-        if (f == null || !f.isFile()) return false;
+        return paste(ims, uri, ims.getCurrentInputEditorInfo(), ims.getCurrentInputConnection());
+    }
+
+    static boolean paste(Context context, Uri uri, EditorInfo editor, InputConnection connection) {
         String m = mime(uri);
-        EditorInfo ei = ims.getCurrentInputEditorInfo();
-        if (!accepts(ei, m)) return false;
-        InputConnection ic = ims.getCurrentInputConnection();
-        if (ic == null) return false;
+        if (!accepts(editor, m) || connection == null) return false;
+        File f = fileFor(context, uri);
+        if (f == null || !f.isFile()) return false;
         InputContentInfo info = new InputContentInfo(canonical(f.getName()),
                 new ClipDescription("image", new String[]{m}), null);
         try {
-            return ic.commitContent(info, InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null);
+            return connection.commitContent(info, InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null);
         } catch (RuntimeException e) {
             return false;
         }
@@ -284,7 +300,9 @@ public class ClipImages extends ContentProvider {
     public static void remove(Context ctx, Uri uri) {
         File f = fileFor(ctx, uri);
         if (f == null) return;
-        synchronized (LOCK) { f.delete(); }
+        synchronized (LOCK) {
+            if (!f.getName().equals(pendingSketch) && !isPublishedSketch(ctx, uri)) f.delete();
+        }
     }
 
     public static void clear(Context ctx) {
@@ -292,7 +310,32 @@ public class ClipImages extends ContentProvider {
         if (dir == null) return;
         synchronized (LOCK) {
             File[] fs = dir.listFiles();
-            if (fs != null) for (File f : fs) if (f.isFile()) f.delete();
+            String published = publishedSketch(ctx);
+            if (fs != null) for (File f : fs) {
+                String name = f.getName();
+                if (NAME.matcher(name).matches() && !name.equals(pendingSketch) && !name.equals(published)) f.delete();
+            }
+        }
+    }
+
+    private static String publishedSketch(Context c) {
+        return c.getSharedPreferences("sketch_clipboard", Context.MODE_PRIVATE).getString("image", null);
+    }
+
+    static boolean isPublishedSketch(Context c, Uri uri) {
+        String name = nameOf(uri);
+        return name != null && name.equals(publishedSketch(c));
+    }
+
+    /** Keep the clipboard's PNG readable independently of history removal or eviction. */
+    static Uri finishSketch(Context c, Uri uri, boolean published) {
+        synchronized (LOCK) {
+            pendingSketch = null;
+            if (!published) return uri;
+            String previous = publishedSketch(c);
+            c.getSharedPreferences("sketch_clipboard", Context.MODE_PRIVATE)
+                    .edit().putString("image", nameOf(uri)).apply();
+            return previous == null ? null : canonical(previous);
         }
     }
 

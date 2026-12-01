@@ -19,6 +19,7 @@ import java.util.concurrent.Executors;
 
 /** The clipboard index contains text or private image handles, ordered by copy time. */
 final class MixedClips {
+    static final String SKETCH_LABEL = "스케치";
     static final class Item {
         final String value;
         final boolean image;
@@ -112,6 +113,9 @@ final class MixedClips {
         Context c = context.getApplicationContext();
         items(c);
         ClipDescription d = data.getDescription();
+        // The export records its own history, even when focus changes before this listener runs.
+        if (data.getItemCount() == 1 && SKETCH_LABEL.equals(d.getLabel())
+                && ClipImages.isPublishedSketch(c, data.getItemAt(0).getUri())) return;
         long t = d.getTimestamp();
         if (d.getExtras() != null && d.getExtras().getBoolean("android.content.extra.IS_SENSITIVE", false)) return;
         if (!new Prefs(c).getClipboard() || (t > 0 && (t == observed || !inFlight.add(t)))) return;
@@ -159,6 +163,17 @@ final class MixedClips {
                 }
             }
         });
+    }
+
+    static synchronized long beginSketch(Context c) {
+        return new Prefs(c).getClipboard() ? epoch : -1;
+    }
+
+    static synchronized void finishSketch(Context c, Uri uri, boolean published, long token) {
+        if (token == epoch && new Prefs(c).getClipboard())
+            remember(c, new Item(uri.toString(), true, System.currentTimeMillis()));
+        Uri previous = ClipImages.finishSketch(c, uri, published);
+        if (previous != null && !contains(c, previous)) ClipImages.remove(c, previous);
     }
 
     /** Imports an image from the shared screenshot index. */

@@ -374,6 +374,16 @@ public final class Ext {
         return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, svc.getResources().getDisplayMetrics());
     }
 
+    public static View inputRoot(InputMethodService service, View keyboard) {
+        FrameLayout root = new FrameLayout(service) {
+            @Override public boolean dispatchTouchEvent(MotionEvent event) {
+                return Ext.dispatch(this, event);
+            }
+        };
+        root.addView(wrap(service, keyboard), new FrameLayout.LayoutParams(-1, -1));
+        return root;
+    }
+
     /** Called from onCreateInputView with the board root; returns the new root. */
     public static View wrap(InputMethodService s, View root) {
         invalidateSketchEditor();
@@ -641,7 +651,10 @@ public final class Ext {
         noFocus(tbFix);
         tbFix.setOnClickListener(v -> {                 // 오타 제안이 떠 있으면 그것, 아니면 맞춤법 제안
             tick(v);
-            if (typoLabel != null) { Spell.clearDone(); Typo.applyPending(typoHost, svc); }
+            if (CorrectionMarks.label() != null) {
+                CorrectionMarks.apply(svc, spellHost);
+                showFix();
+            } else if (typoLabel != null) { Spell.clearDone(); Typo.applyPending(typoHost, svc); }
             else Spell.apply(spellHost, svc);
         });
         tbFix.setVisibility(View.GONE);
@@ -704,10 +717,14 @@ public final class Ext {
 
     private static void showFix() {
         if (tbFix == null) return;
-        String label = typoLabel != null ? typoLabel : spellLabel;
-        if (label != null) tbFix.setText(label);
-        tbFix.setVisibility(label != null ? View.VISIBLE : View.GONE);
-        refreshClipChip();
+        String label = CorrectionMarks.label();
+        if (label == null) label = typoLabel != null ? typoLabel : spellLabel;
+        if (label != null && !TextUtils.equals(label, tbFix.getText())) tbFix.setText(label);
+        int visibility = label != null ? View.VISIBLE : View.GONE;
+        if (tbFix.getVisibility() != visibility) {
+            tbFix.setVisibility(visibility);
+            refreshClipChip();
+        }
     }
 
     /** 누른 위치를 표준 자판 좌표로 적어 둔다 (쿼티 한글에서만). */
@@ -2009,7 +2026,7 @@ public final class Ext {
 
     /** Hook: start of KeyboardService.onFinishInput(). */
     public static void onFinish(InputMethodService s) {
-        if (s == svc) invalidateSketchEditor();
+        if (s == svc) { invalidateSketchEditor(); H.removeCallbacks(readMarkedSelection); CorrectionMarks.reset(); }
         if (clipPanel != null) clipPanel.setVisibility(View.GONE);
         try { if (emojiSearch) exitEmojiSearch(false); if (emojiPanel != null) emojiPanel.setVisibility(View.GONE); } catch (Throwable ignored) {}
         try { Typo.reset(); Spell.reset(spellHost); Typo.flush(s); Calib.settle(s, true); } catch (Throwable ignored) {}
@@ -2019,8 +2036,21 @@ public final class Ext {
         lastLayerSeen = "";
     }
 
+    private static final Runnable readMarkedSelection = () -> {
+        try {
+            CorrectionMarks.selection(typoHost);
+            showFix();
+        } catch (RuntimeException ignored) { CorrectionMarks.clearSelection(); showFix(); }
+    };
+
     /** Hook: start of KeyboardService.onUpdateSelection(). */
     public static void onSel(InputMethodService s, int oss, int ose, int nss, int nse, int cs, int ce) {
+        if (s == svc) {
+            H.removeCallbacks(readMarkedSelection);
+            CorrectionMarks.clearSelection();
+            if (cs < 0 && ce < 0 && CorrectionMarks.hasMarks(typoHost)) H.postDelayed(readMarkedSelection, 45);
+            showFix();
+        }
         if (cs < 0 || nss != nse) needsSync = true;     // the editor dropped/moved our composing text: verify at next key
         if (!(cj.isComposing() || nara.isComposing()) || SystemClock.uptimeMillis() - cjLastEdit < 150) return;
         if (cs < 0 || ce < 0 || nss != nse || nss < cs || nss > ce) {

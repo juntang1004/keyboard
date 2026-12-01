@@ -209,6 +209,8 @@ public final class Spell {
     /** 제안 */
     static final class Sugg {
         String oldText, newText, label;   // oldText/newText = 어절 + 경계 문자
+        String word, correctWord;
+        int wordOffset;
         final List<String> ids = new ArrayList<>();
     }
 
@@ -237,6 +239,7 @@ public final class Spell {
         Sugg g = new Sugg();
         g.oldText = run + bnd;
         g.newText = run.substring(0, a) + f.newWord + run.substring(b) + bnd;
+        g.word = f.oldWord; g.correctWord = f.newWord; g.wordOffset = a;
         g.label = f.oldWord + " → " + f.newWord;
         g.ids.addAll(f.ids);
         return g;
@@ -273,6 +276,7 @@ public final class Spell {
             Sugg g = check(ic.getTextBeforeCursor(READ, 0));
             pending = g;
             h.show(g == null ? null : g.label);
+            if (g != null) CorrectionMarks.markSpelling(c, h, g);
         } catch (Throwable t) { android.util.Log.w("ThockSpell", "check", t); }
     }
 
@@ -299,12 +303,15 @@ public final class Spell {
             Done d = new Done();
             d.oldText = g.oldText; d.newText = g.newText; d.ids = g.ids; d.time = now();
             done = d;
-            if (g.ids != null && c != null) {          // 고친 횟수 (되돌려도 빼지 않음)
-                int day = FixStats.today(), mon = FixStats.thisMonth();
-                for (String id : g.ids) stats.hit(id, day, mon);
-                save(c);
-            }
+            record(c, g.ids);
         } catch (Throwable t) { android.util.Log.w("ThockSpell", "apply", t); }
+    }
+
+    static void record(Context c, List<String> ids) {
+        if (c == null || ids == null) return;
+        int day = FixStats.today(), month = FixStats.thisMonth();
+        for (String id : ids) stats.hit(id, day, month);
+        save(c);
     }
 
     /** 바꾼 직후의 지우기 = 되돌리기. 되돌렸으면 true (지우기는 하지 않는다). */

@@ -579,7 +579,7 @@ public final class Typo {
     }
 
     // ------------------------------------------------------------------ 제안 · 적용 · 되돌리기
-    private static final class Done { String oldText, newText, blockKey, ruleKey; long time; boolean armed = true; }
+    private static final class Done { String oldText, newText, blockKey, ruleKey; long time; boolean armed = true; boolean marked; }
     private static Done lastFix;
 
     /** 키를 친 뒤 잠깐 쉬면 제안을 계산한다 (타자를 늦추지 않게). */
@@ -610,23 +610,25 @@ public final class Typo {
     /** 글을 바꿀 때마다 늘어난다 (맞춤법 제안이 같은 어절을 다시 보지 않게) */
     static int fixSeq;
 
-    private static void replaceTail(Host h, String oldText, String newText, String blockKey) {
+    private static void replaceTail(Host h, String oldText, String newText, String blockKey, Context markContext) {
         InputConnection ic = h.ic();
         if (ic == null) return;
         fixSeq++;
         h.finishComposing();
         ic.beginBatchEdit();
         ic.deleteSurroundingText(oldText.length(), 0);
-        ic.commitText(newText, 1);
+        CharSequence replacement = CorrectionMarks.automatic(markContext, h, newText, oldText);
+        boolean committed = ic.commitText(replacement, 1);
         ic.endBatchEdit();
+        if (committed) CorrectionMarks.remember(h, replacement);
         log.clear();
         Done d = new Done();
-        d.oldText = oldText; d.newText = newText; d.blockKey = blockKey; d.time = android.os.SystemClock.uptimeMillis();
+        d.oldText = oldText; d.newText = newText; d.marked = markContext != null; d.blockKey = blockKey; d.time = android.os.SystemClock.uptimeMillis();
         lastFix = d;
     }
 
     private static void apply(Host h, Context c, Fix f) {
-        replaceTail(h, f.oldTail, f.newTail, f.blockKey);
+        replaceTail(h, f.oldTail, f.newTail, f.blockKey, null);
         h.show(null);
         pending = null;
         learnFix(c, f);
@@ -784,7 +786,11 @@ public final class Typo {
                 int common = 0;
                 while (common < original.length() && common < result.length() && original.charAt(common) == result.charAt(common)) common++;
                 if (common > 0 && common < original.length() && Character.isLowSurrogate(original.charAt(common)) && Character.isHighSurrogate(original.charAt(common - 1))) common--;
-                replaceTail(h, original.substring(common), result.substring(common), null);
+                // Include the whole first changed word so its toolbar alternative is legible.
+                while (common > 0 && !isBoundary(original.charAt(common - 1))) common--;
+                if (common > 0 && (common == original.length() || common == result.length()))
+                    common = original.offsetByCodePoints(common, -1);
+                replaceTail(h, original.substring(common), result.substring(common), null, c);
                 int day = FixStats.today(), month = FixStats.thisMonth();
                 for (String key : ruleHits) ruleStats.hit(key, day, month);
                 if (!ruleHits.isEmpty() && ++dirty >= 5) saveData(c);
@@ -831,7 +837,9 @@ public final class Typo {
             h.finishComposing();
             ic.beginBatchEdit();
             ic.deleteSurroundingText(d.newText.length() + extra, 0);
-            ic.commitText(d.oldText + (extra == 1 ? b.substring(b.length() - 1) : ""), 1);
+            CharSequence restored = d.marked ? CorrectionMarks.automatic(c, h, d.oldText, d.newText) : d.oldText;
+            if (ic.commitText(restored, 1)) CorrectionMarks.remember(h, restored);
+            if (extra == 1) ic.commitText(b.substring(b.length() - 1), 1);
             ic.endBatchEdit();
             log.clear();
             return true;

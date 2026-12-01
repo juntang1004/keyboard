@@ -31,7 +31,6 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -55,9 +54,9 @@ public final class SettingsUi {
     private String switchCat;
 
     // ------------------------------------------------------------------ entry
-    public static View build(Activity act) {
+    public static View build(Activity act, SoundEngine sound) {
         try {
-            return new SettingsUi(act).root;
+            return new SettingsUi(act, sound).root;
         } catch (Throwable t) {
             android.util.Log.e("ThockSettings", "build", t);
             TextView tv = new TextView(act);
@@ -66,10 +65,10 @@ public final class SettingsUi {
         }
     }
 
-    private SettingsUi(Activity act) {
+    private SettingsUi(Activity act, SoundEngine sound) {
         a = act;
-        prefs = (Prefs) fieldOf(act, "prefs", () -> new Prefs(act));
-        sound = (SoundEngine) fieldOf(act, "sound", () -> new SoundEngine(act));
+        prefs = new Prefs(act);
+        this.sound = sound;
         haptics = new Haptics(act);
         dark = (act.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         ACCENT = Color.parseColor(dark ? "#C4566B" : "#7D2F3E");
@@ -103,18 +102,6 @@ public final class SettingsUi {
         lastImeStatus = imeEnabled() + "/" + imeDefault();
         show("home", false);
         updateBack();
-    }
-
-    interface Maker { Object make(); }
-
-    private static Object fieldOf(Object o, String name, Maker fallback) {
-        try {
-            Field f = o.getClass().getDeclaredField(name);
-            f.setAccessible(true);
-            Object v = f.get(o);
-            if (v != null) return v;
-        } catch (Throwable ignored) {}
-        return fallback.make();
     }
 
     private void styleWindow() {
@@ -650,14 +637,6 @@ public final class SettingsUi {
         navRow(m, LineIcon.THEME, "테마", prefs.getLightTheme() ? "흰색" : "어두운 색", () -> open("theme"));
         divider(m);
         navRow(m, LineIcon.CLIPBOARD, "클립보드", prefs.getClipboard() ? "복사 기록 켜짐" : "꺼짐", () -> open("clip"));
-
-        // 신버전(이 수정판) / 구버전(원작자 기본 화면) 전환 - 원작자 v5.5.0
-        LinearLayout vs = card(b, "버전");
-        switchRow(vs, "신버전 사용", "툴바·삼성식 자판·문구가 있는 수정판. 끄면 구버전으로 돌아가요", true, on -> {
-            if (on) return;
-            prefs.setUseNewVersion(false);
-            root.post(a::recreate);
-        });
 
         String ver = "?";
         try { ver = a.getPackageManager().getPackageInfo(a.getPackageName(), 0).versionName; } catch (Throwable ignored) {}

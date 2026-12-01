@@ -1,6 +1,6 @@
 #!/bin/bash
 # 사용: ./build_mod2.sh <도록키보드v5.5.0-수정판.apk> <android.jar> <r8.jar> <apksig.jar> <결과.apk>
-# 수정판 apk에서 classes4.dex(이 소스)와 AndroidManifest.xml(<queries>에 구글 음성 입력 패키지 추가)만 바꾸고
+# classes3.dex의 구버전 분기를 제거하고 현재 자판·설정 classes4.dex와 매니페스트를 넣는다.
 # assets/typo_lm.bin(오타 제안)·assets/spell.tsv(맞춤법 목록)·assets/emoji.tsv(이모지 목록)를 넣은 뒤 v2 서명한다.
 # 필요: JDK 17+, python 3. r8.jar = https://storage.googleapis.com/r8-releases/raw/8.5.35/r8lib.jar
 #       apksig.jar = Maven Central com.android.tools.build:apksig:2.3.0 (v2 서명만 사용)
@@ -20,7 +20,9 @@ VN="${VERSION_NAME:-$(cat "$H/VERSION")}"; VC="${VERSION_CODE:-$((1000 + N))}"
 "$PY" "$H/axml_set_version.py" "$W/AndroidManifest.clip.xml" "$W/AndroidManifest.xml" "$VN" "$VC"
 echo "version: $VN / $VC"
 "$PY" "$H/spell_build.py" "$H/spell_list.tsv" "$W/spell.tsv"      # 맞춤법 목록 원본 → 앱용
-"$PY" "$H/repack.py" "$BASE" "$W/unsigned.apk" "classes4.dex=$W/dex/classes.dex" "AndroidManifest.xml=$W/AndroidManifest.xml" "assets/typo_lm.bin=$H/typo_lm.bin" "assets/spell.tsv=$W/spell.tsv" "assets/emoji.tsv=$H/emoji.tsv"
+APKTOOL="${APKTOOL_JAR:-$(dirname "$AJ")/apktool-2.12.1.jar}"
+"$PY" "$S/clean_base.py" "$BASE" "$W" "$APKTOOL"
+"$PY" "$H/repack.py" "$BASE" "$W/unsigned.apk" "classes3.dex=$W/classes3.dex" "classes4.dex=$W/dex/classes.dex" "AndroidManifest.xml=$W/AndroidManifest.xml" "assets/typo_lm.bin=$H/typo_lm.bin" "assets/spell.tsv=$W/spell.tsv" "assets/emoji.tsv=$H/emoji.tsv"
 javac -nowarn -encoding UTF-8 -cp "$SIG" -d "$W/sign" "$H"/sign/*.java
 J="--add-exports java.base/sun.security.x509=ALL-UNNAMED --add-exports java.base/sun.security.pkcs=ALL-UNNAMED"
 SIGN_KEY="${THOCK_SIGNING_KEY:-$H/sign/thock-mod.p12}"

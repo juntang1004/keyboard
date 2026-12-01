@@ -15,6 +15,5 @@ public final class Prefs {
     public final boolean getSplitWhenWide() { return false; } public final void setSplitWhenWide(boolean v) {}
     public final boolean getFoam() { return false; } public final void setFoam(boolean v) {}
     public final boolean getLightTheme() { return false; } public final void setLightTheme(boolean v) {}
-    public final boolean getUseNewVersion() { return false; } public final void setUseNewVersion(boolean v) {}
     public final boolean getClipboard() { return false; } public final void setClipboard(boolean v) {}
 }

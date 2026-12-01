@@ -417,7 +417,6 @@ public final class Ext {
         clipPanel = new ClipPanel(c, cBg, cText, cKey, new ClipPanel.Host() {
             public boolean accepts(MixedClips.Item item) { return acceptsImage(item); }
             public void paste(MixedClips.Item item) { pasteClipItem(item); }
-            public void close() { closeTools(); }
         });
         clipPanel.setVisibility(View.GONE);
         stack.addView(clipPanel, new FrameLayout.LayoutParams(-1, -1));
@@ -860,7 +859,7 @@ public final class Ext {
             tbChip.setText("붙여넣기");
             if (previous != image || tbChip.getCompoundDrawables()[0] == null) {
                 final MixedClips.Item request = image;
-                MixedClips.preview(svc, image, bitmap -> {
+                MixedClips.preview(svc, image, dp(20), dp(20), bitmap -> {
                     if (bitmap == null || request != chipImage) return;
                     android.graphics.drawable.BitmapDrawable d = new android.graphics.drawable.BitmapDrawable(svc.getResources(), bitmap);
                     d.setBounds(0, 0, dp(20), dp(20));
@@ -1020,6 +1019,7 @@ public final class Ext {
         boolean was = clipOpen();
         closeTools();
         if (!was && clipPanel != null) {
+            readPrimaryClip();
             finishComposing();
             int height = Math.max(stackRef.getHeight(), rootRef.getHeight());
             ViewGroup.LayoutParams lp = clipPanel.getLayoutParams();

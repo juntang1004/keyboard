@@ -40,7 +40,7 @@ public class ClipImages extends ContentProvider {
     static final long MAX_BYTES = 16L * 1024 * 1024;
     private static final String DIR = "clipimages";
     private static final String SEG = "img";
-    private static final Pattern NAME = Pattern.compile("^[0-9a-f]{64}\\.(png|jpg|gif|webp)$");
+    private static final Pattern NAME = Pattern.compile("^[0-9a-f]{64}\\.(png|jpg|gif|webp|heif|avif|bmp)$");
     private static final Object LOCK = new Object();
 
     // ---------------- provider ----------------
@@ -101,7 +101,30 @@ public class ClipImages extends ContentProvider {
             return (f != null && f.isFile()) ? canonical(f.getName()) : null;
         }
         if (isOwnPackageAuthority(ctx, auth)) return null;
+        ContentResolver resolver = ctx.getContentResolver();
+        try (InputStream in = resolver.openInputStream(src)) {
+            Uri result = storeStream(ctx, in);
+            if (result != null) return result;
+        } catch (FileNotFoundException ignored) {
+            // Some note providers expose their image only as a typed stream.
+        }
+        String[] types = resolver.getStreamTypes(src, "image/*");
+        if (types == null || types.length == 0) types = new String[]{"image/*"};
+        for (String type : types) {
+            if (type == null || !type.startsWith("image/")) continue;
+            try (android.content.res.AssetFileDescriptor fd = resolver.openTypedAssetFileDescriptor(src, type, null)) {
+                if (fd == null) continue;
+                try (InputStream in = fd.createInputStream()) {
+                    Uri result = storeStream(ctx, in);
+                    if (result != null) return result;
+                }
+            } catch (FileNotFoundException ignored) {}
+        }
+        return null;
+    }
 
+    static Uri storeStream(Context ctx, InputStream in) throws IOException {
+        if (in == null) return null;
         File dir = dir(ctx);
         if (dir == null) return null;
         File tmp = File.createTempFile("imp", ".tmp", dir);
@@ -113,35 +136,35 @@ public class ClipImages extends ContentProvider {
             byte[] head = new byte[16];
             int headLen = 0;
             long total = 0;
-            InputStream in = ctx.getContentResolver().openInputStream(src);
-            if (in == null) return null;
-            try {
-                FileOutputStream out = new FileOutputStream(tmp);
-                try {
-                    byte[] buf = new byte[64 * 1024];
-                    int r;
-                    while ((r = in.read(buf)) != -1) {
-                        total += r;
-                        if (total > MAX_BYTES) return null;
-                        if (headLen < head.length) {
-                            int k = Math.min(r, head.length - headLen);
-                            System.arraycopy(buf, 0, head, headLen, k);
-                            headLen += k;
-                        }
-                        md.update(buf, 0, r);
-                        out.write(buf, 0, r);
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                byte[] buf = new byte[64 * 1024];
+                int r;
+                while ((r = in.read(buf)) != -1) {
+                    total += r;
+                    if (total > MAX_BYTES) return null;
+                    if (headLen < head.length) {
+                        int k = Math.min(r, head.length - headLen);
+                        System.arraycopy(buf, 0, head, headLen, k);
+                        headLen += k;
                     }
-                    out.getFD().sync();
-                } finally { out.close(); }
-            } finally { try { in.close(); } catch (IOException ignored) {} }
+                    md.update(buf, 0, r);
+                    out.write(buf, 0, r);
+                }
+                out.getFD().sync();
+            }
             if (total == 0) return null;
 
             String ext = sniff(head, headLen);
-            if (ext == null) return null;
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inJustDecodeBounds = true;
             BitmapFactory.decodeFile(tmp.getPath(), o);
             if (o.outWidth <= 0 || o.outHeight <= 0) return null;
+            if (ext == null) {
+                if ("image/heif".equals(o.outMimeType) || "image/heic".equals(o.outMimeType)) ext = "heif";
+                else if ("image/avif".equals(o.outMimeType)) ext = "avif";
+                else if ("image/bmp".equals(o.outMimeType) || "image/x-ms-bmp".equals(o.outMimeType)) ext = "bmp";
+                else return null;
+            }
 
             String name = hex(md.digest()) + "." + ext;
             File dst = new File(dir, name);
@@ -154,6 +177,35 @@ public class ClipImages extends ContentProvider {
         } finally {
             if (!keep) tmp.delete();
         }
+    }
+
+    /** Decode the visible portion at card resolution, including for very tall screenshots. */
+    static Bitmap cardPreview(Context ctx, Uri uri, int width, int height) {
+        File f = fileFor(ctx, uri);
+        if (f == null || width <= 0 || height <= 0) return null;
+        android.graphics.BitmapRegionDecoder decoder = null;
+        try {
+            decoder = android.graphics.BitmapRegionDecoder.newInstance(f.getPath(), false);
+            int w = decoder.getWidth(), h = decoder.getHeight();
+            int cropW = Math.max(1, (int) Math.min(w, (long) h * width / height));
+            int cropH = Math.max(1, (int) Math.min(h, (long) w * height / width));
+            int x = (w - cropW) / 2, y = (h - cropH) / 2;
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inSampleSize = 1;
+            while (cropW / (2 * options.inSampleSize) >= width && cropH / (2 * options.inSampleSize) >= height)
+                options.inSampleSize *= 2;
+            Bitmap region = decoder.decodeRegion(new android.graphics.Rect(x, y, x + cropW, y + cropH), options);
+            if (region != null) {
+                if (region.getWidth() <= width || region.getHeight() <= height) return region;
+                Bitmap scaled = Bitmap.createScaledBitmap(region, width, height, true);
+                if (scaled != region) region.recycle();
+                return scaled;
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // Some device decoders support a full image but not region decoding.
+        } catch (OutOfMemoryError ignored) { return null; }
+        finally { if (decoder != null) decoder.recycle(); }
+        return thumbnail(ctx, uri, Math.max(width, height) * 2);
     }
 
     /** Downsampled thumbnail whose longer side is at most maxPx; null on failure. */
@@ -203,6 +255,9 @@ public class ClipImages extends ContentProvider {
             case "jpg": return "image/jpeg";
             case "gif": return "image/gif";
             case "webp": return "image/webp";
+            case "heif": return "image/heif";
+            case "avif": return "image/avif";
+            case "bmp": return "image/bmp";
             default: return null;
         }
     }

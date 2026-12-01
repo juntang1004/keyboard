@@ -19,13 +19,10 @@ final class ClipPanel extends LinearLayout {
     interface Host {
         boolean accepts(MixedClips.Item item);
         void paste(MixedClips.Item item);
-        void close();
     }
     private final int foreground, card;
     private final Host host;
-    private final TextView action;
     private final LinearLayout rows;
-    private boolean deleting;
 
     ClipPanel(Context c, int background, int foreground, int card, Host host) {
         super(c);
@@ -35,19 +32,6 @@ final class ClipPanel extends LinearLayout {
         setOrientation(VERTICAL);
         setBackgroundColor(background);
         setClickable(true);
-        LinearLayout header = new LinearLayout(c);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView back = text("‹", 27);
-        back.setContentDescription("자판으로 돌아가기");
-        back.setGravity(Gravity.CENTER);
-        back.setOnClickListener(v -> host.close());
-        header.addView(back, dp(42), -1);
-        header.addView(text("클립보드", 16), new LayoutParams(0, -2, 1));
-        action = text("삭제", 14);
-        action.setGravity(Gravity.CENTER);
-        action.setOnClickListener(v -> { deleting = !deleting; refresh(); });
-        header.addView(action, dp(56), -1);
-        addView(header, -1, dp(42));
         ScrollView scroll = new ScrollView(c);
         rows = new LinearLayout(c);
         rows.setOrientation(VERTICAL);
@@ -55,24 +39,21 @@ final class ClipPanel extends LinearLayout {
         addView(scroll, new LayoutParams(-1, 0, 1));
     }
 
-    void open() { deleting = false; refresh(); }
+    void open() { refresh(); }
 
     void refresh() {
         List<MixedClips.Item> items = MixedClips.items(getContext());
         rows.removeAllViews();
         if (items.isEmpty()) {
-            deleting = false;
             TextView empty = text("복사한 글과 이미지가 여기에 표시돼요", 14);
             empty.setGravity(Gravity.CENTER);
             rows.addView(empty, -1, dp(86));
         }
-        action.setVisibility(items.isEmpty() ? INVISIBLE : VISIBLE);
-        action.setText(deleting ? "완료" : "삭제");
         for (int i = 0; i < items.size(); i += 3) {
             LinearLayout line = new LinearLayout(getContext());
             for (int j = 0; j < 3; j++) {
                 View v = i + j < items.size() ? tile(items.get(i + j)) : new View(getContext());
-                LayoutParams lp = new LayoutParams(0, dp(85), 1);
+                LayoutParams lp = new LayoutParams(0, dp(102), 1);
                 lp.setMargins(dp(3), dp(3), dp(3), dp(3));
                 line.addView(v, lp);
             }
@@ -93,7 +74,9 @@ final class ClipPanel extends LinearLayout {
             ImageView image = new ImageView(c);
             image.setScaleType(ImageView.ScaleType.CENTER_CROP);
             tile.addView(image, -1, -1);
-            MixedClips.preview(c, item, image::setImageBitmap);
+            image.post(() -> {
+                if (image.isAttachedToWindow()) MixedClips.preview(c, item, image.getWidth(), image.getHeight(), image::setImageBitmap);
+            });
             if (!enabled) tile.addView(new Hatch(c), -1, -1);
         } else {
             TextView label = text(item.value, 14);
@@ -102,20 +85,17 @@ final class ClipPanel extends LinearLayout {
             label.setEllipsize(android.text.TextUtils.TruncateAt.END);
             tile.addView(label);
         }
-        if (deleting) {
-            TextView cross = text("×", 18);
-            cross.setGravity(Gravity.CENTER);
-            cross.setBackgroundColor(0xbb242424);
-            cross.setTextColor(Color.WHITE);
-            tile.addView(cross, new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.TOP | Gravity.END));
-        }
-        tile.setContentDescription((deleting ? "삭제 " : "") + (item.image ?
-                (enabled ? "이미지" : "이 입력칸에서 사용할 수 없는 이미지") : item.value));
-        if (enabled || deleting) tile.setOnClickListener(v -> {
-            if (deleting) MixedClips.remove(getContext(), item);
-            else host.paste(item);
+        tile.setContentDescription(item.image ? (enabled ? "이미지" : "이 입력칸에서 사용할 수 없는 이미지") : item.value);
+        if (enabled) tile.setOnClickListener(v -> host.paste(item));
+        tile.setOnLongClickListener(v -> {
+            android.widget.PopupMenu menu = new android.widget.PopupMenu(c, tile);
+            menu.getMenu().add("삭제").setOnMenuItemClickListener(entry -> {
+                MixedClips.remove(c, item);
+                return true;
+            });
+            menu.show();
+            return true;
         });
-        tile.setEnabled(enabled || deleting);
         return tile;
     }
 

@@ -40,11 +40,12 @@ final class MixedClips {
     private static final ExecutorService copies = Executors.newSingleThreadExecutor();
     private static final ExecutorService previews = Executors.newSingleThreadExecutor();
     private static final Handler main = new Handler(Looper.getMainLooper());
-    private static final LruCache<String, Bitmap> thumbs = new LruCache<String, Bitmap>(4 * 1024 * 1024) {
+    private static final LruCache<String, Bitmap> thumbs = new LruCache<String, Bitmap>(12 * 1024 * 1024) {
         protected int sizeOf(String key, Bitmap bitmap) { return bitmap.getAllocationByteCount(); }
     };
     private static final ArrayList<Item> history = new ArrayList<>();
     private static final HashMap<String, List<Preview>> requests = new HashMap<>();
+    private static final java.util.HashSet<Long> inFlight = new java.util.HashSet<>();
     private static boolean loaded;
     private static long observed, epoch;
     private static SharedPreferences prefs(Context c) {
@@ -107,29 +108,42 @@ final class MixedClips {
         items(c);
         ClipDescription d = data.getDescription();
         long t = d.getTimestamp();
-        if (t > 0 && t == observed) return;
-        if (t > 0) {
-            observed = t;
-            prefs(c).edit().putLong("observed", t).apply();
-        }
         if (d.getExtras() != null && d.getExtras().getBoolean("android.content.extra.IS_SENSITIVE", false)) return;
-        if (!new Prefs(c).getClipboard()) return;
-        long timestamp = t > 0 ? t : System.currentTimeMillis();
-        for (int i = 0; i < data.getItemCount(); i++) {
-            ClipData.Item item = data.getItemAt(i);
-            Uri uri = item.getUri();
-            if (uri != null && "content".equals(uri.getScheme())) {
-                captureScreenshot(c, uri, timestamp);
-            } else if (item.getText() != null && item.getText().length() > 0 && item.getText().length() <= 100000) {
-                remember(c, new Item(item.getText().toString(), false, timestamp));
-            }
-        }
-    }
-
-    static synchronized void captureScreenshot(Context context, Uri source, long timestamp) {
-        Context c = context.getApplicationContext();
+        if (!new Prefs(c).getClipboard() || (t > 0 && (t == observed || !inFlight.add(t)))) return;
+        long time = t > 0 ? t : System.currentTimeMillis();
         long token = epoch;
-        copies.execute(() -> importImage(c, source, timestamp, token, false, () -> true));
+        copies.execute(() -> {
+            boolean done = true;
+            try {
+                for (int i = 0; i < data.getItemCount(); i++) {
+                    ClipData.Item item = data.getItemAt(i);
+                    java.util.Set<Uri> sources = ClipItemImages.sources(c, item);
+                    boolean copied = false;
+                    for (Uri source : sources) {
+                        if (importImage(c, source, time, token, false, () -> true)) copied = true;
+                        else done = false;
+                    }
+                    CharSequence text = item.getText();
+                    if (!copied && text != null && text.length() > 0 && text.length() <= 100000) {
+                        String plain = text.toString();
+                        if (sources.isEmpty() || !plain.equals("\uFFFC")) synchronized (MixedClips.class) {
+                            if (token == epoch && new Prefs(c).getClipboard()) remember(c, new Item(plain, false, time));
+                        }
+                    }
+                }
+            } catch (RuntimeException ex) {
+                done = false;
+                android.util.Log.w("ThockClip", "Unsupported clipboard item");
+            } finally {
+                synchronized (MixedClips.class) {
+                    inFlight.remove(t);
+                    if (t > 0 && done && token == epoch) {
+                        observed = t;
+                        prefs(c).edit().putLong("observed", t).apply();
+                    }
+                }
+            }
+        });
     }
 
     /** Called on the folder scanner's worker; success means the private copy is indexed. */
@@ -148,7 +162,7 @@ final class MixedClips {
                                        java.util.function.BooleanSupplier current) {
         if (!new Prefs(c).getClipboard()) return false;
         try {
-            Uri uri = ClipImages.importImage(c, source);
+            Uri uri = ClipItemImages.copy(c, source);
             if (uri == null) return false;
             synchronized (MixedClips.class) {
                 if (token == epoch && current.getAsBoolean() && new Prefs(c).getClipboard()) {
@@ -174,7 +188,7 @@ final class MixedClips {
             int index = legacy.all().indexOf(item.value);
             if (index >= 0) legacy.remove(index);
         } else {
-            thumbs.remove(item.value);
+            for (String key : thumbs.snapshot().keySet()) if (key.startsWith(item.value + "/")) thumbs.remove(key);
             ClipImages.remove(c, item.uri());
         }
         main.post(Ext::clipHistoryChanged);
@@ -192,23 +206,25 @@ final class MixedClips {
     }
 
     interface Preview { void ready(Bitmap bitmap); }
-    static void preview(Context context, Item item, Preview callback) {
-        Bitmap hit = thumbs.get(item.value);
+    static void preview(Context context, Item item, int width, int height, Preview callback) {
+        if (width <= 0 || height <= 0) return;
+        String key = item.value + "/" + width + "x" + height;
+        Bitmap hit = thumbs.get(key);
         if (hit != null) { callback.ready(hit); return; }
-        List<Preview> pending = requests.get(item.value);
+        List<Preview> pending = requests.get(key);
         if (pending != null) { pending.add(callback); return; }
         ArrayList<Preview> first = new ArrayList<>();
         first.add(callback);
-        requests.put(item.value, first);
+        requests.put(key, first);
         Context c = context.getApplicationContext();
         previews.execute(() -> {
             Bitmap decoded = null;
-            try { decoded = ClipImages.thumbnail(c, item.uri(), 192); }
+            try { decoded = ClipImages.cardPreview(c, item.uri(), width, height); }
             catch (Exception e) { android.util.Log.w("ThockClip", "Thumbnail unavailable"); }
             final Bitmap bitmap = decoded;
             main.post(() -> {
-                List<Preview> waiting = requests.remove(item.value);
-                if (bitmap != null && contains(c, item.uri())) thumbs.put(item.value, bitmap);
+                List<Preview> waiting = requests.remove(key);
+                if (bitmap != null && contains(c, item.uri())) thumbs.put(key, bitmap);
                 if (waiting != null) for (Preview p : waiting) p.ready(bitmap);
             });
         });

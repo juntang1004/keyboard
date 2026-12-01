@@ -170,7 +170,9 @@ public class ClipImages extends ContentProvider {
             String ext = sniff(head, headLen);
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inJustDecodeBounds = true;
-            BitmapFactory.decodeFile(tmp.getPath(), o);
+            try (java.io.FileInputStream image = new java.io.FileInputStream(tmp)) {
+                BitmapFactory.decodeStream(image, null, o);
+            }
             if (o.outWidth <= 0 || o.outHeight <= 0) return null;
             if (ext == null) {
                 if ("image/heif".equals(o.outMimeType) || "image/heic".equals(o.outMimeType)) ext = "heif";

@@ -1,0 +1,69 @@
+package io.github.juntang1004.ttkeyboard;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
+
+final class KeyboardOptions {
+    static final int MIN_HEIGHT = 80;
+    static final int MAX_HEIGHT = 150;
+    static final String SYSTEM = "system";
+    static final String LIGHT = "light";
+    static final String DARK = "dark";
+    static final String CONTRAST = "contrast";
+    private static final String HEIGHT = "height_percent";
+    private static final String NUMBERS = "number_row";
+    private static final String THEME = "theme";
+
+    private KeyboardOptions() {}
+
+    static SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences("keyboard_appearance", Context.MODE_PRIVATE);
+    }
+
+    static int heightPercent(Context context) {
+        return boundedHeight(prefs(context).getInt(HEIGHT, 100));
+    }
+
+    static void setHeightPercent(Context context, int percent) {
+        prefs(context).edit().putInt(HEIGHT, boundedHeight(percent)).apply();
+    }
+
+    private static int boundedHeight(int value) {
+        return Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, value));
+    }
+
+    static boolean numberRow(Context context) {
+        return prefs(context).getBoolean(NUMBERS, false);
+    }
+
+    static void setNumberRow(Context context, boolean visible) {
+        prefs(context).edit().putBoolean(NUMBERS, visible).apply();
+    }
+
+    static String theme(Context context) {
+        return validTheme(prefs(context).getString(THEME, SYSTEM));
+    }
+
+    static void setTheme(Context context, String theme) {
+        prefs(context).edit().putString(THEME, validTheme(theme)).apply();
+    }
+
+    private static String validTheme(String theme) {
+        if (LIGHT.equals(theme) || DARK.equals(theme) || CONTRAST.equals(theme)) return theme;
+        return SYSTEM;
+    }
+
+    static boolean highContrast(Context context) {
+        return CONTRAST.equals(theme(context));
+    }
+
+    static boolean isDark(Context context) {
+        String selected = theme(context);
+        if (SYSTEM.equals(selected)) {
+            int mask = context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+            return mask == Configuration.UI_MODE_NIGHT_YES;
+        }
+        return DARK.equals(selected) || CONTRAST.equals(selected);
+    }
+}

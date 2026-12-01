@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72" width="512" height="512">
+  <title>ㅠㅜ 키보드 · 편집용 단순화 벡터</title>
+  <desc>로고의 기본 형태를 편집할 수 있는 별도 도안. 실제 컬러 아이콘은 GPT Image 원화와 투명 전경을 사용한다.</desc>
+  <defs>
+    <clipPath id="tile"><rect x="18" y="18" width="72" height="72" rx="16.5"/></clipPath>
+    <linearGradient id="violet" gradientUnits="userSpaceOnUse" x1="32" y1="18" x2="72" y2="89">
+      <stop stop-color="#AD93FF"/>
+      <stop offset=".43" stop-color="#7C5AFA"/>
+      <stop offset="1" stop-color="#4933CB"/>
+    </linearGradient>
+    <linearGradient id="porcelain" gradientUnits="userSpaceOnUse" x1="49" y1="39" x2="56" y2="63">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset=".74" stop-color="#F9F7FF"/>
+      <stop offset="1" stop-color="#E8E2FF"/>
+    </linearGradient>
+    <linearGradient id="lavender" gradientUnits="userSpaceOnUse" x1="45" y1="65" x2="52" y2="81">
+      <stop stop-color="#D7CAFF"/>
+      <stop offset="1" stop-color="#B49BFC"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#tile)">
+    <path id="background" d="M0 0H108V108H0Z" fill="url(#violet)"/>
+    <g id="foreground" stroke-linecap="round" stroke-linejoin="round">
+      <g id="cap" transform="rotate(-8 53.3 50.5)">
+        <path id="under-cap" d="M38.4 38.7H68.2Q75.8 38.7 75.8 46.3V55.6Q75.8 63.2 68.2 63.2H38.4Q30.8 63.2 30.8 55.6V46.3Q30.8 38.7 38.4 38.7Z" fill="#39229D" opacity=".48"/>
+        <path id="porcelain-edge" d="M38.4 37.7H68.2Q75.8 37.7 75.8 45.3V54.6Q75.8 62.2 68.2 62.2H38.4Q30.8 62.2 30.8 54.6V45.3Q30.8 37.7 38.4 37.7Z" fill="#D6CBFF"/>
+        <path id="keycap" d="M38.4 37H68.2Q75.8 37 75.8 44.6V53.9Q75.8 61.5 68.2 61.5H38.4Q30.8 61.5 30.8 53.9V44.6Q30.8 37 38.4 37Z" fill="url(#porcelain)"/>
+        <path id="letters" d="M38 48H50.4 M41.2 48V53.5 M47.3 48V53.5 M57 48H68.6 M62.8 48V53.5" fill="none" stroke="#4B35B4" stroke-width="3.4"/>
+      </g>
+      <path id="rays" d="M66.2 31.4L66.9 27.4 M72.7 33.3L74.8 30.6 M77 37.9L80.2 36.8" fill="none" stroke="#FFDE63" stroke-width="3"/>
+      <path id="key-shadows" d="M31.8 67.2H38Q40.4 67.2 40.4 69.6V72.4Q40.4 74.8 38 74.8H31.8Q29.4 74.8 29.4 72.4V69.6Q29.4 67.2 31.8 67.2Z M44.6 67.2H50.8Q53.2 67.2 53.2 69.6V72.4Q53.2 74.8 50.8 74.8H44.6Q42.2 74.8 42.2 72.4V69.6Q42.2 67.2 44.6 67.2Z M57.4 67.2H63.6Q66 67.2 66 69.6V72.4Q66 74.8 63.6 74.8H57.4Q55 74.8 55 72.4V69.6Q55 67.2 57.4 67.2Z M70.2 67.2H76.4Q78.8 67.2 78.8 69.6V72.4Q78.8 74.8 76.4 74.8H70.2Q67.8 74.8 67.8 72.4V69.6Q67.8 67.2 70.2 67.2Z M39.4 79.7Q39.4 77.4 41.7 77.4H66.5Q68.8 77.4 68.8 79.7V80.5Q68.8 82.8 66.5 82.8H41.7Q39.4 82.8 39.4 80.5Z" fill="#39229D" opacity=".4"/>
+      <path id="base-keys" d="M31.8 66.2H38Q40.4 66.2 40.4 68.6V71.4Q40.4 73.8 38 73.8H31.8Q29.4 73.8 29.4 71.4V68.6Q29.4 66.2 31.8 66.2Z M44.6 66.2H50.8Q53.2 66.2 53.2 68.6V71.4Q53.2 73.8 50.8 73.8H44.6Q42.2 73.8 42.2 71.4V68.6Q42.2 66.2 44.6 66.2Z M57.4 66.2H63.6Q66 66.2 66 68.6V71.4Q66 73.8 63.6 73.8H57.4Q55 73.8 55 71.4V68.6Q55 66.2 57.4 66.2Z M70.2 66.2H76.4Q78.8 66.2 78.8 68.6V71.4Q78.8 73.8 76.4 73.8H70.2Q67.8 73.8 67.8 71.4V68.6Q67.8 66.2 70.2 66.2Z M39.4 78.7Q39.4 76.4 41.7 76.4H66.5Q68.8 76.4 68.8 78.7V79.5Q68.8 81.8 66.5 81.8H41.7Q39.4 81.8 39.4 79.5Z" fill="url(#lavender)"/>
+    </g>
+  </g>
+</svg>

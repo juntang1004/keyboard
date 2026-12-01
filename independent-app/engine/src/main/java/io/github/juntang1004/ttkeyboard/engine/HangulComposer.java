@@ -13,6 +13,15 @@ public final class HangulComposer {
     private char vowel;
     private char tail;
 
+    /** True for the compatibility jamo accepted by {@link #type(char)}. */
+    public static boolean isJamo(char key) {
+        return INITIALS.indexOf(key) >= 0 || VOWELS.indexOf(key) >= 0;
+    }
+
+    public boolean isEmpty() {
+        return initial == 0 && vowel == 0;
+    }
+
     public String pending() {
         if (initial == 0) return vowel == 0 ? "" : String.valueOf(vowel);
         if (vowel == 0) return String.valueOf(initial);
@@ -23,7 +32,7 @@ public final class HangulComposer {
     /** Returns the prefix to commit. The caller then displays pending() as the composing region. */
     public String type(char key) {
         if (VOWELS.indexOf(key) >= 0) return typeVowel(key);
-        if (INITIALS.indexOf(key) < 0) throw new IllegalArgumentException("Expected a Korean letter");
+        if (key == 0 || INITIALS.indexOf(key) < 0) throw new IllegalArgumentException("Expected a Korean letter");
         if (initial != 0 && vowel != 0) {
             if (tail == 0 && FINALS.indexOf(key) > 0) {
                 tail = key;

@@ -1,0 +1,377 @@
+package io.github.juntang1004.ttkeyboard;
+
+import static org.junit.Assert.*;
+
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Rect;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.text.InputType;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.ViewGroup;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputConnectionWrapper;
+import android.view.inputmethod.InputMethodInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.SeekBar;
+import android.widget.Switch;
+import android.widget.TextView;
+
+import org.junit.Assume;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Shadows;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.android.controller.ServiceController;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.annotation.LooperMode;
+import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.shadows.ShadowLooper;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.Collections;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 28, qualifiers = "ko-rKR-w360dp-h740dp-port-mdpi")
+public class KeyboardFlowTest {
+    @Test public void settingsLaunchesSystemSetupAndSavesAppearanceThroughControls() {
+        SettingsActivity settings = Robolectric.buildActivity(SettingsActivity.class).setup().get();
+        TextView setup = settings.findViewById(R.id.tt_setup_action);
+        assertEquals(settings.getString(R.string.tt_enable), setup.getText());
+        setup.performClick();
+        Intent launch = Shadows.shadowOf(settings).getNextStartedActivity();
+        assertNotNull(launch);
+        assertEquals(Settings.ACTION_INPUT_METHOD_SETTINGS, launch.getAction());
+        InputMethodInfo registered = new InputMethodInfo(settings.getPackageName(),
+                KeyboardService.class.getName(), settings.getString(R.string.app_name),
+                SettingsActivity.class.getName());
+        Shadows.shadowOf(settings.getSystemService(InputMethodManager.class))
+                .setEnabledInputMethodInfoList(Collections.singletonList(registered));
+        settings.onWindowFocusChanged(true);
+        assertEquals(settings.getString(R.string.tt_pick), setup.getText());
+        Settings.Secure.putString(settings.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD, registered.getId());
+        settings.onWindowFocusChanged(true);
+        assertEquals(settings.getString(R.string.tt_change), setup.getText());
+
+        Switch numbers = settings.findViewById(R.id.tt_number_switch);
+        numbers.performClick();
+        assertTrue(KeyboardOptions.numberRow(settings));
+        SeekBar height = settings.findViewById(R.id.tt_height_slider);
+        int previous = height.getProgress();
+        int right = KeyEvent.KEYCODE_DPAD_RIGHT;
+        assertTrue(height.onKeyDown(right, new KeyEvent(KeyEvent.ACTION_DOWN, right)));
+        assertEquals(previous + 1, KeyboardOptions.heightPercent(settings));
+
+        settings.findViewById(R.id.tt_theme_button).performClick();
+        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(dialog);
+        dialog.getListView().performItemClick(null, 2, 2);
+        assertEquals(KeyboardOptions.DARK, KeyboardOptions.theme(settings));
+        assertTrue(KeyboardOptions.isDark(settings));
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void panelClicksComposeIntoTheActivitiesRealInputConnection() {
+        ActivityController<SettingsActivity> activity = Robolectric.buildActivity(SettingsActivity.class).setup();
+        View page = activity.get().findViewById(android.R.id.content);
+        measureExactly(page, 360, 740);
+        EditText field = activity.get().findViewById(R.id.tt_test_field);
+        field.requestFocus();
+        EditorInfo info = new EditorInfo();
+        InputConnection fieldConnection = field.onCreateInputConnection(info);
+        assertNotNull(fieldConnection);
+        // Robolectric has no system IME dispatcher. Route hardware events to the same EditText;
+        // all composing spans, commits and selection changes use its platform input connection.
+        InputConnection input = new InputConnectionWrapper(fieldConnection, false) {
+            @Override public boolean sendKeyEvent(KeyEvent key) { return field.dispatchKeyEvent(key); }
+        };
+        ServiceController<KeyboardService> controller = Robolectric.buildService(KeyboardService.class).create();
+        KeyboardService service = controller.get();
+        service.onCreateInputMethodInterface().startInput(input, info);
+        KeyboardPanel panel = (KeyboardPanel) service.onCreateInputView();
+        for (String key : new String[]{"ㅎ", "ㅏ", "ㄴ", "ㄱ", "ㅡ", "ㄹ"}) press(panel, key);
+        assertEquals("한글", field.getText().toString());
+        assertEquals(1, BaseInputConnection.getComposingSpanStart(field.getText()));
+        press(panel, "공백");
+        assertEquals(-1, BaseInputConnection.getComposingSpanStart(field.getText()));
+        press(panel, "영어로 전환");
+        press(panel, "x");
+        assertEquals("한글 x", field.getText().toString());
+        assertEquals(4, field.getSelectionStart());
+        assertEquals(4, field.getSelectionEnd());
+        field.requestLayout();
+        measureExactly(page, 360, 740);
+        assertNotNull(field.getLayout());
+        assertEquals("The painted EditText has a caret boundary before x",
+                3, field.getLayout().getOffsetToLeftOf(4));
+        press(panel, "커서 왼쪽");
+        assertEquals(3, field.getSelectionStart());
+        press(panel, "a");
+        assertEquals("한글 ax", field.getText().toString());
+        press(panel, "숫자와 기호");
+        press(panel, "@");
+        assertEquals("한글 a@x", field.getText().toString());
+        service.onFinishInput();
+        controller.destroy();
+        activity.pause().stop().destroy();
+    }
+
+    @Test @LooperMode(LooperMode.Mode.PAUSED)
+    public void shiftAndEnterKeysExposeTheirCurrentStateAndEditorAction() {
+        ServiceController<KeyboardService> controller = Robolectric.buildService(KeyboardService.class).create();
+        KeyboardService service = controller.get();
+        EditorInfo info = new EditorInfo();
+        info.inputType = InputType.TYPE_CLASS_TEXT;
+        info.imeOptions = EditorInfo.IME_ACTION_SEARCH;
+        service.onStartInput(info, false);
+        KeyboardPanel panel = (KeyboardPanel) service.onCreateInputView();
+        assertKeyLabel(panel, "엔터, 검색", "검색");
+        assertKeyLabel(panel, "쌍자음 전환, 꺼짐", "쌍자음");
+        press(panel, "쌍자음 전환, 꺼짐");
+        assertKeyLabel(panel, "쌍자음 전환, 한 번 켜짐", "한 번");
+        press(panel, "쌍자음 전환, 한 번 켜짐");
+        assertKeyLabel(panel, "쌍자음 전환, 잠금", "잠금");
+        press(panel, "쌍자음 전환, 잠금");
+        assertKeyLabel(panel, "쌍자음 전환, 꺼짐", "쌍자음");
+        press(panel, "영어로 전환");
+        press(panel, "대문자 전환, 꺼짐");
+        assertKeyLabel(panel, "대문자 전환, 한 번 켜짐", "한 번");
+        press(panel, "대문자 전환, 한 번 켜짐");
+        press(panel, "A");
+        assertKeyLabel(panel, "대문자 전환, 잠금", "잠금");
+        press(panel, "대문자 전환, 잠금");
+        assertKeyLabel(panel, "대문자 전환, 꺼짐", "Shift");
+        info.imeOptions = EditorInfo.IME_ACTION_NONE;
+        service.onStartInput(info, false);
+        panel = (KeyboardPanel) service.onCreateInputView();
+        assertKeyLabel(panel, "엔터 키", "엔터");
+        controller.destroy();
+    }
+
+    private static void assertKeyLabel(KeyboardPanel panel, String spoken, String visible) {
+        TextView key = (TextView) findKey(panel, spoken);
+        assertNotNull(spoken, key);
+        assertEquals(visible, key.getText().toString());
+    }
+
+    @Test @LooperMode(LooperMode.Mode.PAUSED)
+    public void holdingDeleteRepeatsUntilReleaseOrCancelAndNextTapDeletesOnce() {
+        ActivityController<SettingsActivity> activity = Robolectric.buildActivity(SettingsActivity.class).setup();
+        AtomicInteger deletions = new AtomicInteger();
+        KeyboardPanel panel = new KeyboardPanel(activity.get(), key -> {
+            assertEquals("@backspace", key);
+            deletions.incrementAndGet();
+        });
+        activity.get().setContentView(panel);
+        panel.show(EditorPolicy.Page.KOREAN, false, false, "↵");
+        measureExactly(activity.get().findViewById(android.R.id.content), 360, 740);
+        View delete = findKey(panel, "지우기");
+        assertNotNull(delete);
+        assertTrue(delete.isAttachedToWindow() && delete.isShown());
+        ShadowLooper clock = Shadows.shadowOf(Looper.getMainLooper());
+        int longPress = ViewConfiguration.getLongPressTimeout();
+        for (int end : new int[]{MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL}) {
+            int before = deletions.get();
+            long down = SystemClock.uptimeMillis();
+            touch(delete, MotionEvent.ACTION_DOWN, down);
+            clock.idleFor(longPress - 1L, TimeUnit.MILLISECONDS);
+            assertEquals(before, deletions.get());
+            clock.idleFor(1, TimeUnit.MILLISECONDS);
+            assertEquals(before + 1, deletions.get());
+            clock.idleFor(89, TimeUnit.MILLISECONDS);
+            assertEquals(before + 1, deletions.get());
+            clock.idleFor(1, TimeUnit.MILLISECONDS);
+            assertEquals(before + 2, deletions.get());
+            clock.idleFor(90, TimeUnit.MILLISECONDS);
+            assertEquals(before + 3, deletions.get());
+            touch(delete, end, down);
+            clock.idleFor(450, TimeUnit.MILLISECONDS);
+            assertEquals(before + 3, deletions.get());
+
+            long tap = SystemClock.uptimeMillis();
+            touch(delete, MotionEvent.ACTION_DOWN, tap);
+            clock.idleFor(20, TimeUnit.MILLISECONDS);
+            touch(delete, MotionEvent.ACTION_UP, tap);
+            clock.idleFor(longPress + 90L, TimeUnit.MILLISECONDS);
+            assertEquals(before + 4, deletions.get());
+        }
+        activity.pause().stop().destroy();
+    }
+
+    private static void touch(View target, int action, long downTime) {
+        MotionEvent event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action,
+                target.getWidth() / 2f, target.getHeight() / 2f, 0);
+        try {
+            assertTrue(target.dispatchTouchEvent(event));
+        } finally {
+            event.recycle();
+        }
+    }
+
+    @Test @Config(qualifiers = "ko-rKR-w640dp-h320dp-land-mdpi")
+    public void landscapeAtMaximumHeightKeepsEveryKeyInsideItsRow() {
+        SettingsActivity settings = Robolectric.buildActivity(SettingsActivity.class).setup().get();
+        KeyboardOptions.setHeightPercent(settings, 150);
+        KeyboardOptions.setNumberRow(settings, true);
+        KeyboardPanel panel = new KeyboardPanel(settings, key -> {});
+        panel.show(EditorPolicy.Page.KOREAN, false, false, "완료");
+        measurePanel(panel, 640, 320);
+        assertNotNull(findKey(panel, "1"));
+        assertTrue(panel.getHeight() < 320 * 0.65);
+        assertKeyBounds(panel);
+        panel.show(EditorPolicy.Page.SYMBOLS, false, false, "완료");
+        measurePanel(panel, 320, 320);
+        assertKeyBounds(panel);
+        press(panel, "기호 페이지 전환");
+        assertNotNull(findKey(panel, "π"));
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void koreanKeysPaintForegroundGlyphsInEveryTheme() {
+        SettingsActivity settings = Robolectric.buildActivity(SettingsActivity.class).setup().get();
+        KeyboardPanel panel = new KeyboardPanel(settings, key -> {});
+        for (String theme : new String[]{KeyboardOptions.LIGHT, KeyboardOptions.DARK, KeyboardOptions.CONTRAST}) {
+            KeyboardOptions.setTheme(settings, theme);
+            panel.show(EditorPolicy.Page.KOREAN, false, false, "↵");
+            measurePanel(panel, 360, 740);
+            TextView key = (TextView) findKey(panel, "ㅂ");
+            assertNotNull(key);
+            Rect area = new Rect();
+            key.getDrawingRect(area);
+            panel.offsetDescendantRectToMyCoords(key, area);
+            // Exclude the rounded edges and gaps, which can have the same color as the label.
+            area.inset(area.width() / 5, area.height() / 4);
+            Bitmap image = Bitmap.createBitmap(panel.getWidth(), panel.getHeight(), Bitmap.Config.ARGB_8888);
+            try {
+                panel.draw(new Canvas(image));
+                int ink = key.getCurrentTextColor();
+                int glyphPixels = 0;
+                for (int y = area.top; y < area.bottom; y++) {
+                    for (int x = area.left; x < area.right; x++) {
+                        int pixel = image.getPixel(x, y);
+                        int distance = Math.abs(Color.red(ink) - Color.red(pixel))
+                                + Math.abs(Color.green(ink) - Color.green(pixel))
+                                + Math.abs(Color.blue(ink) - Color.blue(pixel));
+                        if (Color.alpha(pixel) > 220 && distance < 90) glyphPixels++;
+                    }
+                }
+                assertTrue(theme + " key has " + glyphPixels + " visible foreground pixels", glyphPixels >= 5);
+            } finally {
+                image.recycle();
+            }
+        }
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void exportPortraitHostPreviewsWhenRequested() throws IOException {
+        Path dir = previewDirectory();
+        SettingsActivity settings = Robolectric.buildActivity(SettingsActivity.class).setup().get();
+        View page = settings.findViewById(android.R.id.content);
+        measureExactly(page, 360, 740);
+        writePng(dir, "settings-light.png", page);
+        KeyboardPanel panel = new KeyboardPanel(settings, key -> {});
+        panel.show(EditorPolicy.Page.KOREAN, false, false, "↵");
+        measurePanel(panel, 360, 740);
+        writePng(dir, "keyboard-light.png", panel);
+        KeyboardOptions.setTheme(settings, KeyboardOptions.DARK);
+        panel.show(EditorPolicy.Page.KOREAN, false, false, "↵");
+        measurePanel(panel, 360, 740);
+        writePng(dir, "keyboard-dark.png", panel);
+        KeyboardOptions.setTheme(settings, KeyboardOptions.CONTRAST);
+        panel.show(EditorPolicy.Page.KOREAN, false, false, "↵");
+        measurePanel(panel, 360, 740);
+        writePng(dir, "keyboard-contrast.png", panel);
+    }
+
+    @Test @Config(qualifiers = "ko-rKR-w640dp-h320dp-land-mdpi") @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void exportLandscapeHostPreviewWhenRequested() throws IOException {
+        Path dir = previewDirectory();
+        SettingsActivity settings = Robolectric.buildActivity(SettingsActivity.class).setup().get();
+        KeyboardOptions.setNumberRow(settings, true);
+        KeyboardPanel panel = new KeyboardPanel(settings, key -> {});
+        panel.show(EditorPolicy.Page.KOREAN, false, false, "↵");
+        measurePanel(panel, 640, 320);
+        writePng(dir, "keyboard-landscape.png", panel);
+    }
+
+    private static void assertKeyBounds(KeyboardPanel panel) {
+        for (int r = 0; r < panel.getChildCount(); r++) {
+            ViewGroup row = (ViewGroup) panel.getChildAt(r);
+            assertTrue(row.getTop() >= 0 && row.getBottom() <= panel.getHeight());
+            int previous = 0;
+            for (int k = 0; k < row.getChildCount(); k++) {
+                View key = row.getChildAt(k);
+                assertTrue(key.getLeft() >= previous);
+                assertTrue(key.getWidth() > 0 && key.getRight() <= row.getWidth());
+                if (key.isClickable()) assertNotNull(key.getContentDescription());
+                previous = key.getRight();
+            }
+        }
+    }
+
+    private static void press(ViewGroup panel, String description) {
+        View button = findKey(panel, description);
+        assertNotNull("Missing key " + description, button);
+        assertTrue(button.performClick());
+    }
+
+    private static View findKey(View view, String description) {
+        if (description.contentEquals(view.getContentDescription() == null ? "" : view.getContentDescription())) return view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View result = findKey(group.getChildAt(i), description);
+                if (result != null) return result;
+            }
+        }
+        return null;
+    }
+
+    private static void measureExactly(View view, int width, int height) {
+        view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        view.layout(0, 0, view.getMeasuredWidth(), view.getMeasuredHeight());
+    }
+
+    private static void measurePanel(KeyboardPanel panel, int width, int height) {
+        panel.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.AT_MOST));
+        panel.layout(0, 0, panel.getMeasuredWidth(), panel.getMeasuredHeight());
+    }
+
+    private static Path previewDirectory() throws IOException {
+        String dest = System.getenv("TT_KEYBOARD_PREVIEW_DIR");
+        Assume.assumeTrue("Host preview export was not requested", dest != null && !dest.isEmpty());
+        return Files.createDirectories(Paths.get(dest));
+    }
+
+    private static void writePng(Path dir, String filename, View view) throws IOException {
+        Bitmap bitmap = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
+        view.draw(new Canvas(bitmap));
+        try (OutputStream out = Files.newOutputStream(dir.resolve(filename))) {
+            assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out));
+        } finally {
+            bitmap.recycle();
+        }
+    }
+}

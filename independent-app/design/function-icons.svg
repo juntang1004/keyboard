@@ -1,0 +1,172 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 594" width="760" height="594">
+  <defs />
+  <rect width="760" height="594" rx="18" fill="#F7F5FB" />
+  <rect x="14" y="12" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="88" y="24" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M5.4 5h13.2A2.4 2.4 0 0 1 21 7.4v9.2a2.4 2.4 0 0 1-2.4 2.4H5.4A2.4 2.4 0 0 1 3 16.6V7.4A2.4 2.4 0 0 1 5.4 5Z M6.6 8.7h.7m3.9 0h.7m4 0h.7 M8.3 12.1H9m3.8 0h.7m3.8 0h.7 M8 15.6h8" fill="none" stroke="#523BA6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="103" y="80" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">자판</text>
+  <rect x="198" y="12" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="272" y="24" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M3.7 4h16.6 M3.7 20h16.6 M12 6.8v10.4 M9.2 9.6 12 6.8l2.8 2.8 M9.2 14.4l2.8 2.8 2.8-2.8" fill="none" stroke="#523BA6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="287" y="80" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">자판 높이</text>
+  <rect x="382" y="12" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="456" y="24" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M4.8 4.8h14.4A1.8 1.8 0 0 1 21 6.6v4a1.8 1.8 0 0 1-1.8 1.8H4.8A1.8 1.8 0 0 1 3 10.6v-4a1.8 1.8 0 0 1 1.8-1.8Z M9 5v7.2 M15 5v7.2 M4 16h4m3 0h2m3 0h4 M7 19.6h10" fill="none" stroke="#523BA6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="471" y="80" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">숫자줄</text>
+  <rect x="566" y="12" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="640" y="24" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M18.8 3.7H8.1a3 3 0 0 0-3 3v10.6a3 3 0 0 0 3 3h4.4 M8.7 8h6.7m-6.7 4.1h3.4 M14.6 17.4l2.2 2.1 4.5-5.5" fill="none" stroke="#523BA6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="655" y="80" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">입력 시험</text>
+  <rect x="14" y="108" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="88" y="120" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M12 3.8a8.2 8.2 0 1 1 0 16.4 8.2 8.2 0 1 1 0-16.4Z M12 4v16 M15.1 7.1l1.2-1.2 M15.1 11l3.3-3.3 M15.1 15.1l4.9-4.9 M15.1 19.1l4.6-4.6" fill="none" stroke="#523BA6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="103" y="176" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">테마</text>
+  <rect x="198" y="108" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="272" y="120" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M4 8h14.5 M15.2 4.4l3.6 3.6-3.6 3.6 M20 16H5.5 M8.8 12.4l-3.6 3.6 3.6 3.6" fill="none" stroke="#523BA6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="287" y="176" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">키보드 전환</text>
+  <rect x="382" y="108" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="456" y="120" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M3,7h7m5,0h6 M3,17h11m5,0h2 M10,7a2.5,2.5 0,1 1,5,0a2.5,2.5 0,1 1,-5,0z M14,17a2.5,2.5 0,1 1,5,0a2.5,2.5 0,1 1,-5,0z" fill="none" stroke="#523BA6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="471" y="176" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">설정</text>
+  <rect x="566" y="108" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="640" y="120" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 1 1 0-17Z M10.7 11.3h1.8v5 M10.6 16.3h3.6 M12 7.8h.03" fill="none" stroke="#523BA6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="655" y="176" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">정보</text>
+  <rect x="14" y="204" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="88" y="216" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M17.5,12h-11m4.5,-5l-5,5 5,5" fill="none" stroke="#523BA6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="103" y="272" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">이전 위치</text>
+  <rect x="198" y="204" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="272" y="216" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M6.5,12h11m-4.5,-5l5,5 -5,5" fill="none" stroke="#523BA6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="287" y="272" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">다음 위치</text>
+  <rect x="382" y="204" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="456" y="216" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M4 8h16 M7.3 4.8 4 8l3.3 3.2 M16.7 4.8 20 8l-3.3 3.2 M12 12v6.8 M9.5 16.6l2.5 2.5 2.5-2.5" fill="none" stroke="#523BA6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="471" y="272" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">커서 제스처</text>
+  <rect x="566" y="204" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="640" y="216" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M4 9.2V6a2 2 0 0 1 2-2h3.2 M14.8 4H18a2 2 0 0 1 2 2v3.2 M20 14.8V18a2 2 0 0 1-2 2h-3.2 M9.2 20H6a2 2 0 0 1-2-2v-3.2 M12 8.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 1 1 0-7Z" fill="none" stroke="#523BA6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="655" y="272" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">터치 보정</text>
+  <rect x="14" y="300" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="88" y="312" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M3.5 9h3.1l4.9-4v14l-4.9-4H3.5Z M15 8.8c2.2 1.6 2.2 4.8 0 6.4 M17.8 5.8c4.5 3.1 4.5 9.3 0 12.4" fill="none" stroke="#523BA6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="103" y="368" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">소리</text>
+  <rect x="198" y="300" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="272" y="312" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M9.5 4.4h5a1.6 1.6 0 0 1 1.6 1.6v12a1.6 1.6 0 0 1-1.6 1.6h-5A1.6 1.6 0 0 1 7.9 18V6a1.6 1.6 0 0 1 1.6-1.6Z M4.8 7.8l-2 2.7 2.2 2.7-2 2.8 M19.2 7.8l2 2.7-2.2 2.7 2 2.8" fill="none" stroke="#523BA6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="287" y="368" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">진동</text>
+  <rect x="382" y="300" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="456" y="312" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M12 3.3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0v-6a3 3 0 0 1 3-3Z M5.4 11.8a6.6 6.6 0 0 0 13.2 0 M12 18.5v2.2 M9.2 21h5.6" fill="none" stroke="#523BA6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="471" y="368" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">음성 입력</text>
+  <rect x="566" y="300" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="640" y="312" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M6.800000000000001,8.3h10.399999999999999a2.6,2.6 0,0 1,2.6,2.6v8.8a2.6,2.6 0,0 1,-2.6,2.6h-10.399999999999999a2.6,2.6 0,0 1,-2.6,-2.6v-8.8a2.6,2.6 0,0 1,2.6,-2.6z M10.4,3.4a1.6,1.6 0,1 1,3.2,0a1.6,1.6 0,1 1,-3.2,0z M12,5.6v2.7 M2.9,12.8v4.4 M21.1,12.8v4.4 M7.300000000000001,14.2a1.6,1.6 0,1 1,3.2,0a1.6,1.6 0,1 1,-3.2,0z M13.5,14.2a1.6,1.6 0,1 1,3.2,0a1.6,1.6 0,1 1,-3.2,0z M10,18.6h4" fill="none" stroke="#523BA6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="655" y="368" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">입력 학습</text>
+  <rect x="14" y="396" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="88" y="408" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M12.4 4.6H7.7A3.2 3.2 0 0 0 4.5 7.8V14a3.2 3.2 0 0 0 3.2 3.2h.8v3.2l4.4-3.2h3.2a3.2 3.2 0 0 0 3.2-3.2v-2 M8.2 11.2h4 M17.6 3.4l.9 2.7 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9Z" fill="none" stroke="#523BA6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="103" y="464" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">오타 제안</text>
+  <rect x="198" y="396" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="272" y="408" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M3.6 6h6.8v5.4 M14.2 4.6v8.2m.2-4.8h3 M3.5 16h5.3 M11.2 17.1l2.9 2.8 6.2-7" fill="none" stroke="#523BA6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="287" y="464" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">맞춤법</text>
+  <rect x="382" y="396" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="456" y="408" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M4 4.2v13.7a2 2 0 0 0 2 2h14.5 M8 15.9v-3.1 M12.7 15.9v-6 M17.4 15.9V6.2" fill="none" stroke="#523BA6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="471" y="464" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">교정 통계</text>
+  <rect x="566" y="396" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="640" y="408" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M2.5,15.5C5,17 7.5,5 11,5C15.5,5 7,20 11.5,20C15,20 17.5,8 21.5,10.5" fill="none" stroke="#523BA6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="655" y="464" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">스케치</text>
+  <rect x="14" y="492" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="88" y="504" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M8.4 5.8H7.2A2.5 2.5 0 0 0 4.7 8.3v10a2.5 2.5 0 0 0 2.5 2.5h9.6a2.5 2.5 0 0 0 2.5-2.5v-10a2.5 2.5 0 0 0-2.5-2.5h-1.2 M10 3.5h4a1.7 1.7 0 0 1 1.7 1.7v2.1H8.3V5.2A1.7 1.7 0 0 1 10 3.5Z M8.8 12h6.4m-6.4 4h4.6" fill="none" stroke="#523BA6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="103" y="560" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">클립보드</text>
+  <rect x="198" y="492" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="272" y="504" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M12.4 5.2H6A2 2 0 0 0 4 7.2v6a2 2 0 0 0 2 2h1.6v2.5l3.5-2.5h2.3a2 2 0 0 0 2-2v-5 M8 9.3h3.3 M18 9.3h.6a1.8 1.8 0 0 1 1.8 1.8v6.2a1.8 1.8 0 0 1-1.8 1.8h-.7v2l-2.8-2h-3.5" fill="none" stroke="#523BA6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="287" y="560" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">자주 쓰는 문구</text>
+  <rect x="382" y="492" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="456" y="504" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 1 1 0-17Z M8.8 9.1v1m6.4-1v1 M8.5 14c1.4 2.6 5.6 2.6 7 0" fill="none" stroke="#523BA6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="471" y="560" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">이모지</text>
+  <rect x="566" y="492" width="178" height="90" rx="12" fill="#FFFFFF" />
+  <svg x="640" y="504" width="30" height="30" viewBox="0 0 24 24">
+    <g>
+      <path d="M12 3.2c2 1.7 4.8 2.7 7.3 3v5.4c0 4.7-3.6 7.7-7.3 9.3-3.7-1.6-7.3-4.6-7.3-9.3V6.2c2.5-.3 5.3-1.3 7.3-3Z M8.9 12l2.1 2.1 4.2-4.5" fill="none" stroke="#523BA6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </svg>
+  <text x="655" y="560" font-family="Malgun Gothic, Noto Sans CJK KR, sans-serif" font-size="16" font-weight="600" text-anchor="middle" fill="#292639">개인정보 보호</text>
+</svg>

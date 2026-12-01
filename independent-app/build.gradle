@@ -1,10 +1,21 @@
 plugins {
-    id 'com.android.application' version '8.5.2' apply false
+    id 'com.android.application' version '8.9.2' apply false
 }
 
 def sharedTools = providers.environmentVariable('DEVTOOLS_HOME')
 if (sharedTools.isPresent()) {
+    File buildHome = new File(sharedTools.get())
+    // AGP writes relative paths into its unit-test configuration on Windows.
+    // Prefer the same-volume junction when it refers to the same shared tools.
+    def appData = providers.environmentVariable('LOCALAPPDATA').orNull
+    if (appData && rootDir.toPath().root != buildHome.toPath().root) {
+        def localAlias = new File(appData, 'DevTools')
+        if (localAlias.isDirectory() && java.nio.file.Files.isSameFile(localAlias.toPath(), buildHome.toPath())) {
+            buildHome = localAlias
+        }
+    }
+    layout.buildDirectory.set(new File(buildHome, 'work/tt-independent/root'))
     subprojects {
-        layout.buildDirectory.set(new File(sharedTools.get(), "work/tt-independent/${project.name}"))
+        layout.buildDirectory.set(new File(buildHome, "work/tt-independent/${project.name}"))
     }
 }

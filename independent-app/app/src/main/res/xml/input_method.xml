@@ -1,5 +1,5 @@
 <input-method xmlns:android="http://schemas.android.com/apk/res/android"
     android:settingsActivity="io.github.juntang1004.ttkeyboard.SettingsActivity">
     <subtype android:label="@string/layout_name" android:imeSubtypeLocale="ko_KR"
-        android:languageTag="ko-KR" android:imeSubtypeMode="keyboard"/>
+        android:languageTag="ko-KR" android:isAsciiCapable="true" android:imeSubtypeMode="keyboard"/>
 </input-method>

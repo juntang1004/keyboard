@@ -1,0 +1,37 @@
+<resources>
+    <style name="TTSettingsLight" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#5342BE</item>
+        <item name="android:windowBackground">#F8F7FB</item>
+    </style>
+    <style name="TTSettingsDark" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#C4B8FF</item>
+        <item name="android:windowBackground">#191720</item>
+    </style>
+    <string name="tt_setup_disabled">키보드를 활성화하세요</string>
+    <string name="tt_setup_enabled">키보드를 선택하세요</string>
+    <string name="tt_setup_current">기본 키보드로 사용 중</string>
+    <string name="tt_setup_caption">시스템 입력기</string>
+    <string name="tt_enable">키보드 활성화</string>
+    <string name="tt_pick">키보드 선택</string>
+    <string name="tt_change">키보드 전환</string>
+    <string name="tt_manage">입력기 관리</string>
+    <string name="tt_input_test">입력 테스트</string>
+    <string name="tt_test_hint">여기에 입력해 보세요</string>
+    <string name="tt_appearance">자판 설정</string>
+    <string name="tt_height">자판 높이</string>
+    <string name="tt_percent">%1$d%%</string>
+    <string name="tt_height_value">자판 높이 %1$d%%</string>
+    <string name="tt_number_row">숫자줄 표시</string>
+    <string name="tt_theme">테마</string>
+    <string name="tt_theme_choice">테마 · %1$s</string>
+    <string name="tt_theme_system">시스템 설정</string>
+    <string name="tt_theme_light">라이트</string>
+    <string name="tt_theme_dark">다크</string>
+    <string name="tt_theme_contrast">고대비</string>
+    <string name="tt_open_settings_unavailable">이 기기에서 입력기 관리 화면을 열 수 없습니다.</string>
+    <item type="id" name="tt_test_field"/>
+    <item type="id" name="tt_height_slider"/>
+    <item type="id" name="tt_number_switch"/>
+    <item type="id" name="tt_theme_button"/>
+    <item type="id" name="tt_setup_action"/>
+</resources>

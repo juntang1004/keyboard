@@ -9,6 +9,8 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.ImageButton;
 import android.widget.TextView;
 
 import org.junit.After;
@@ -20,6 +22,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.Shadows;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.annotation.LooperMode;
 import org.robolectric.shadows.ShadowLooper;
 
@@ -33,6 +36,11 @@ import java.util.concurrent.TimeUnit;
 @Config(sdk = 28, qualifiers = "ko-rKR-w360dp-h740dp-port-mdpi")
 @LooperMode(LooperMode.Mode.PAUSED)
 public class KeyboardFieldLayoutTest {
+    private static final String[][] SYMBOL_ROWS = {
+            {"+×÷=/_<>[]", "!@#$%^&*()", "-'\":;,?"},
+            {"`~\\|{}€£¥₩", "°•○●□■♤♡♢♧", "☆▪¤《》¡¿"}
+    };
+    private static final int[] BOTTOM_PER_THOUSAND = {128, 104, 104, 408, 104, 152};
     private final List<String> requests = new ArrayList<>();
     private ActivityController<Activity> activity;
     private KeyboardPanel panel;
@@ -84,6 +92,9 @@ public class KeyboardFieldLayoutTest {
         show(EditorPolicy.Page.ENGLISH);
         assertNull(find(panel, "q"));
         assertNull(find(panel, "문자 자판으로"));
+        assertNull(find(panel, "이모지 자판"));
+        show(EditorPolicy.Page.EMOJI);
+        assertNull(find(panel, "😀"));
         press("1");
         assertEquals(Collections.singletonList("1"), requests);
     }
@@ -92,18 +103,18 @@ public class KeyboardFieldLayoutTest {
         panel.setFieldPolicy(EditorPolicy.Page.ENGLISH, true);
         show(EditorPolicy.Page.ENGLISH);
         assertNull(find(panel, "한국어로 전환"));
+        assertNull(find(panel, "이모지 자판"));
         press("@");
+        press("/");
         press("숫자와 기호");
-        assertEquals(Arrays.asList("@", "@symbols"), requests);
+        assertEquals(Arrays.asList("@", "/", "@symbols"), requests);
         show(EditorPolicy.Page.SYMBOLS);
-        assertNotNull(find(panel, "0"));
-        assertAllSymbolButtonsEmitAscii();
-        press("기호 페이지 전환");
-        assertNotNull(find(panel, "~"));
-        assertNull(find(panel, "0"));
+        assertNull(find(panel, "이모지 자판"));
         assertAllSymbolButtonsEmitAscii();
         press("기호 페이지 전환");
         assertNotNull(find(panel, "0"));
+        assertAllSymbolButtonsEmitAscii();
+        press("기호 페이지 전환");
         requests.clear();
         press("문자 자판으로");
         assertEquals(Collections.singletonList("@symbols"), requests);
@@ -111,11 +122,12 @@ public class KeyboardFieldLayoutTest {
 
     private void assertAllSymbolButtonsEmitAscii() {
         requests.clear();
-        // The first two rows are all printable. The third has page/delete at its ends.
-        for (int r = 1; r <= 3; r++) {
+        // The final three typing rows precede the fixed utility row, with optional digits above.
+        int bottom = panel.getChildCount() - 1;
+        for (int r = bottom - 3; r < bottom; r++) {
             ViewGroup row = (ViewGroup) panel.getChildAt(r);
-            int first = r == 3 ? 1 : 0;
-            int last = row.getChildCount() - (r == 3 ? 1 : 0);
+            int first = r == bottom - 1 ? 1 : 0;
+            int last = row.getChildCount() - (r == bottom - 1 ? 1 : 0);
             for (int k = first; k < last; k++) {
                 TextView key = (TextView) row.getChildAt(k);
                 String label = key.getText().toString();
@@ -127,11 +139,192 @@ public class KeyboardFieldLayoutTest {
                 assertEquals(label, requests.get(before));
             }
         }
-        press(",");
+        assertEquals(27, requests.size());
         press(".");
-        assertEquals(29, requests.size());
-        assertEquals(",", requests.get(27));
-        assertEquals(".", requests.get(28));
+        assertEquals(".", requests.get(27));
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void portraitPagesKeepTheirRowsAtTheSamePixelPositions() {
+        checkPageGeometry(360, 740);
+    }
+
+    @Test @Config(qualifiers = "ko-rKR-w640dp-h320dp-land-mdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void rotatedPagesKeepTheirRowsAtTheSamePixelPositions() {
+        checkPageGeometry(640, 320);
+    }
+
+    private void checkPageGeometry(int width, int height) {
+        for (boolean digits : new boolean[] {false, true}) {
+            int minimum = 0;
+            for (int percent : new int[] {80, 100, 150}) {
+                KeyboardOptions.setHeightPercent(activity.get(), percent);
+                KeyboardOptions.setNumberRow(activity.get(), digits);
+                panel.setFieldPolicy(EditorPolicy.Page.KOREAN, false);
+                showAt(EditorPolicy.Page.KOREAN, width, height);
+                int[] reference = rowEdges();
+                if (width < height && percent <= 100) {
+                    assertEquals(38, panel.getChildAt(0).getHeight());
+                    assertEquals("reference typing row pitch (mdpi)",
+                            54.5 * percent / 100.0, panel.getChildAt(1).getHeight(), 1.0);
+                }
+                if (percent == 80) minimum = panel.getHeight();
+                else if (width < height) assertTrue("height setting takes effect", panel.getHeight() > minimum);
+                else assertTrue("landscape height remains bounded", panel.getHeight() >= minimum);
+                assertEquals(digits ? 6 : 5, panel.getChildCount());
+                assertTrue("editor remains visible", panel.getHeight() < height * .65);
+                for (EditorPolicy.Page page : new EditorPolicy.Page[] {
+                        EditorPolicy.Page.KOREAN, EditorPolicy.Page.ENGLISH,
+                        EditorPolicy.Page.SYMBOLS, EditorPolicy.Page.EMOJI}) {
+                    showAt(page, width, height);
+                    assertArrayEquals(page.name(), reference, rowEdges());
+                    assertGridAndBottom(page);
+                    if (digits) assertEquals("1234567890", printableRow(1));
+                    if (page == EditorPolicy.Page.SYMBOLS) {
+                        for (int side = 0; side < 2; side++) {
+                            assertArrayEquals(reference, rowEdges());
+                            for (int i = 0; i < 3; i++) {
+                                assertEquals("symbol page " + (side + 1) + ", row " + (i + 1),
+                                        SYMBOL_ROWS[side][i], symbolRow(i));
+                            }
+                            press("기호 페이지 전환");
+                            measure(width, height);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private int[] rowEdges() {
+        int[] positions = new int[1 + panel.getChildCount() * 2];
+        positions[0] = panel.getHeight();
+        for (int n = 0; n < panel.getChildCount(); n++) {
+            View row = panel.getChildAt(n);
+            positions[1 + 2 * n] = row.getTop();
+            positions[2 + 2 * n] = row.getBottom();
+            assertTrue("positive row height", row.getHeight() > 0);
+            if (n > 0) assertTrue("row overlap", row.getTop() >= panel.getChildAt(n - 1).getBottom());
+        }
+        return positions;
+    }
+
+    private void assertGridAndBottom(EditorPolicy.Page page) {
+        int first = panel.getChildCount() - 4;
+        ViewGroup top = (ViewGroup) panel.getChildAt(first);
+        assertEquals(10, top.getChildCount());
+        for (int i = 0; i < 10; i++) {
+            assertEquals(top.getWidth() * i / 10.0, top.getChildAt(i).getLeft(), 2.0);
+        }
+        ViewGroup middle = (ViewGroup) panel.getChildAt(first + 1);
+        if (page == EditorPolicy.Page.SYMBOLS) {
+            assertEquals(10, middle.getChildCount());
+            assertEquals(0, middle.getChildAt(0).getLeft());
+        } else {
+            assertEquals(11, middle.getChildCount());
+            assertFalse(middle.getChildAt(0).isClickable());
+            assertEquals(middle.getWidth() * .44 / 9.88, middle.getChildAt(1).getLeft(), 2.0);
+            assertEquals(middle.getWidth() * 9.44 / 9.88, middle.getChildAt(9).getRight(), 2.0);
+        }
+        ViewGroup third = (ViewGroup) panel.getChildAt(first + 2);
+        assertEquals(9, third.getChildCount());
+        assertEquals(third.getWidth() * 1.44 / 9.88, third.getChildAt(0).getWidth(), 2.0);
+        assertEquals(third.getWidth() * 1.44 / 9.88, third.getChildAt(8).getWidth(), 2.0);
+        assertEquals("지우기", third.getChildAt(8).getContentDescription());
+        ViewGroup bottom = (ViewGroup) panel.getChildAt(panel.getChildCount() - 1);
+        assertEquals(BOTTOM_PER_THOUSAND.length, bottom.getChildCount());
+        int right = 0;
+        int accumulated = 0;
+        for (int i = 0; i < BOTTOM_PER_THOUSAND.length; i++) {
+            View key = bottom.getChildAt(i);
+            assertEquals(right, key.getLeft());
+            assertTrue(key.isClickable());
+            assertNotNull(key.getContentDescription());
+            accumulated += BOTTOM_PER_THOUSAND[i];
+            right = key.getRight();
+            assertEquals("cumulative boundary at slot " + i,
+                    bottom.getWidth() * accumulated / 1000.0, right, 3.0);
+        }
+        assertEquals(bottom.getWidth(), right);
+        assertEquals(page == EditorPolicy.Page.EMOJI ? "이모지 닫기" : "이모지 자판",
+                bottom.getChildAt(2).getContentDescription());
+        assertEquals("공백", bottom.getChildAt(3).getContentDescription());
+        assertEquals(".", bottom.getChildAt(4).getContentDescription());
+        assertEquals("엔터, 완료", bottom.getChildAt(5).getContentDescription());
+        assertTrue(bottom.getChildAt(2) instanceof ImageButton);
+    }
+
+    private String printableRow(int rowNumber) {
+        ViewGroup row = (ViewGroup) panel.getChildAt(rowNumber);
+        StringBuilder labels = new StringBuilder();
+        for (int n = 0; n < row.getChildCount(); n++) {
+            labels.append(((TextView) row.getChildAt(n)).getText());
+        }
+        return labels.toString();
+    }
+
+    private String symbolRow(int index) {
+        ViewGroup row = (ViewGroup) panel.getChildAt(panel.getChildCount() - 4 + index);
+        int first = index == 2 ? 1 : 0;
+        int last = row.getChildCount() - (index == 2 ? 1 : 0);
+        StringBuilder labels = new StringBuilder();
+        for (int i = first; i < last; i++) {
+            View key = row.getChildAt(i);
+            CharSequence glyph = ((TextView) key).getText();
+            assertEquals(glyph, key.getContentDescription());
+            labels.append(glyph);
+        }
+        return labels.toString();
+    }
+
+    @Test public void accessibilityLongPressEntersEveryDigitWhenNumberRowIsHidden() {
+        for (EditorPolicy.Page page : new EditorPolicy.Page[] {EditorPolicy.Page.KOREAN,
+                EditorPolicy.Page.ENGLISH, EditorPolicy.Page.SYMBOLS, EditorPolicy.Page.EMOJI}) {
+            for (boolean numbers : new boolean[] {false, true}) {
+                KeyboardOptions.setNumberRow(activity.get(), numbers);
+                show(page);
+                checkDigitShortcuts(numbers);
+                if (page == EditorPolicy.Page.SYMBOLS) {
+                    press("기호 페이지 전환");
+                    checkDigitShortcuts(numbers);
+                    press("기호 페이지 전환");
+                }
+            }
+        }
+    }
+
+    private void checkDigitShortcuts(boolean numbers) {
+        ViewGroup first = (ViewGroup) panel.getChildAt(panel.getChildCount() - 4);
+        assertEquals(10, first.getChildCount());
+        for (int i = 0; i < 10; i++) {
+            View key = first.getChildAt(i);
+            String digit = Integer.toString((i + 1) % 10);
+            assertEquals(!numbers, key.isLongClickable());
+            if (numbers) continue;
+            AccessibilityNodeInfo node = key.createAccessibilityNodeInfo();
+            boolean namedAction = false;
+            for (AccessibilityNodeInfo.AccessibilityAction action : node.getActionList()) {
+                if (action.getId() == AccessibilityNodeInfo.ACTION_LONG_CLICK
+                        && ("숫자 " + digit + " 입력").equals(action.getLabel())) namedAction = true;
+            }
+            node.recycle();
+            assertTrue("accessible digit " + digit, namedAction);
+            requests.clear();
+            assertTrue(key.performAccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, null));
+            assertEquals(Collections.singletonList(digit), requests);
+        }
+    }
+
+    private void showAt(EditorPolicy.Page page, int width, int height) {
+        panel.show(page, false, false, "완료");
+        measure(width, height);
+    }
+
+    private void measure(int width, int height) {
+        panel.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.AT_MOST));
+        panel.layout(0, 0, panel.getMeasuredWidth(), panel.getMeasuredHeight());
     }
 
     @Test public void heldCursorArrowsStopImmediatelyOnFieldChange() {

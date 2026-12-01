@@ -112,6 +112,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     private void refresh() {
         if (panel != null) {
             panel.setFieldPolicy(adapter.basePage(), adapter.limitKeyboard());
+            panel.setSourceTextPage(adapter.textPage());
             panel.show(adapter.page(), adapter.shifted(), adapter.capsLocked(), actionLabel);
         }
     }

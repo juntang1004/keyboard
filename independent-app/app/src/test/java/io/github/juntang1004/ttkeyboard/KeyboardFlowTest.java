@@ -3,6 +3,7 @@ package io.github.juntang1004.ttkeyboard;
 import static org.junit.Assert.*;
 
 import android.app.AlertDialog;
+import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -15,6 +16,7 @@ import android.text.InputType;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.inputmethod.BaseInputConnection;
@@ -24,6 +26,7 @@ import android.view.inputmethod.InputConnectionWrapper;
 import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.widget.ImageButton;
 import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -100,10 +103,16 @@ public class KeyboardFlowTest {
         EditorInfo info = new EditorInfo();
         InputConnection fieldConnection = field.onCreateInputConnection(info);
         assertNotNull(fieldConnection);
+        info.imeOptions = EditorInfo.IME_ACTION_NONE;
+        AtomicInteger editorAction = new AtomicInteger(-1);
         // Robolectric has no system IME dispatcher. Route hardware events to the same EditText;
         // all composing spans, commits and selection changes use its platform input connection.
         InputConnection input = new InputConnectionWrapper(fieldConnection, false) {
             @Override public boolean sendKeyEvent(KeyEvent key) { return field.dispatchKeyEvent(key); }
+            @Override public boolean performEditorAction(int action) {
+                editorAction.set(action);
+                return true;
+            }
         };
         ServiceController<KeyboardService> controller = Robolectric.buildService(KeyboardService.class).create();
         KeyboardService service = controller.get();
@@ -131,6 +140,26 @@ public class KeyboardFlowTest {
         press(panel, "숫자와 기호");
         press(panel, "@");
         assertEquals("한글 a@x", field.getText().toString());
+        press(panel, "기호 페이지 전환");
+        press(panel, "이모지 자판");
+        press(panel, "😀");
+        assertEquals("한글 a@😀x", field.getText().toString());
+        press(panel, "이모지 닫기");
+        assertNotNull(findKey(panel, "€"));
+        press(panel, "문자 자판으로");
+        assertNotNull(findKey(panel, "q"));
+        press(panel, "숫자와 기호");
+        press(panel, "한국어로 전환");
+        assertNotNull(findKey(panel, "ㅂ"));
+        press(panel, "엔터 키");
+        assertEquals("한글 a@😀\nx", field.getText().toString());
+        assertEquals(-1, editorAction.get());
+        info.imeOptions = EditorInfo.IME_ACTION_SEARCH;
+        service.onCreateInputMethodInterface().startInput(input, info);
+        panel = (KeyboardPanel) service.onCreateInputView();
+        press(panel, "엔터, 검색");
+        assertEquals(EditorInfo.IME_ACTION_SEARCH, editorAction.get());
+        assertEquals("한글 a@😀\nx", field.getText().toString());
         service.onFinishInput();
         controller.destroy();
         activity.pause().stop().destroy();
@@ -138,6 +167,7 @@ public class KeyboardFlowTest {
 
     @Test @LooperMode(LooperMode.Mode.PAUSED)
     public void shiftAndEnterKeysExposeTheirCurrentStateAndEditorAction() {
+        ActivityController<Activity> host = Robolectric.buildActivity(Activity.class).setup();
         ServiceController<KeyboardService> controller = Robolectric.buildService(KeyboardService.class).create();
         KeyboardService service = controller.get();
         EditorInfo info = new EditorInfo();
@@ -145,33 +175,42 @@ public class KeyboardFlowTest {
         info.imeOptions = EditorInfo.IME_ACTION_SEARCH;
         service.onStartInput(info, false);
         KeyboardPanel panel = (KeyboardPanel) service.onCreateInputView();
-        assertKeyLabel(panel, "엔터, 검색", "검색");
-        assertKeyLabel(panel, "쌍자음 전환, 꺼짐", "쌍자음");
+        host.get().setContentView(panel);
+        measureExactly(host.get().findViewById(android.R.id.content), 360, 740);
+        assertFunctionKey(panel, "엔터, 검색");
+        assertFunctionKey(panel, "쌍자음 전환, 꺼짐");
         press(panel, "쌍자음 전환, 꺼짐");
-        assertKeyLabel(panel, "쌍자음 전환, 한 번 켜짐", "한 번");
+        assertFunctionKey(panel, "쌍자음 전환, 한 번 켜짐");
         press(panel, "쌍자음 전환, 한 번 켜짐");
-        assertKeyLabel(panel, "쌍자음 전환, 잠금", "잠금");
+        assertFunctionKey(panel, "쌍자음 전환, 잠금");
         press(panel, "쌍자음 전환, 잠금");
-        assertKeyLabel(panel, "쌍자음 전환, 꺼짐", "쌍자음");
+        assertFunctionKey(panel, "쌍자음 전환, 꺼짐");
         press(panel, "영어로 전환");
         press(panel, "대문자 전환, 꺼짐");
-        assertKeyLabel(panel, "대문자 전환, 한 번 켜짐", "한 번");
+        assertFunctionKey(panel, "대문자 전환, 한 번 켜짐");
         press(panel, "대문자 전환, 한 번 켜짐");
         press(panel, "A");
-        assertKeyLabel(panel, "대문자 전환, 잠금", "잠금");
+        assertFunctionKey(panel, "대문자 전환, 잠금");
         press(panel, "대문자 전환, 잠금");
-        assertKeyLabel(panel, "대문자 전환, 꺼짐", "Shift");
+        assertFunctionKey(panel, "대문자 전환, 꺼짐");
         info.imeOptions = EditorInfo.IME_ACTION_NONE;
         service.onStartInput(info, false);
         panel = (KeyboardPanel) service.onCreateInputView();
-        assertKeyLabel(panel, "엔터 키", "엔터");
+        host.get().setContentView(panel);
+        measureExactly(host.get().findViewById(android.R.id.content), 360, 740);
+        assertFunctionKey(panel, "엔터 키");
         controller.destroy();
+        host.pause().stop().destroy();
     }
 
-    private static void assertKeyLabel(KeyboardPanel panel, String spoken, String visible) {
-        TextView key = (TextView) findKey(panel, spoken);
+    private static void assertFunctionKey(KeyboardPanel panel, String spoken) {
+        View key = findKey(panel, spoken);
         assertNotNull(spoken, key);
-        assertEquals(visible, key.getText().toString());
+        assertTrue(key.isClickable() && key.isEnabled());
+        AccessibilityNodeInfo node = key.createAccessibilityNodeInfo();
+        assertEquals(spoken, node.getContentDescription());
+        if (key instanceof ImageButton) assertNotNull(((ImageButton) key).getDrawable());
+        node.recycle();
     }
 
     @Test @LooperMode(LooperMode.Mode.PAUSED)
@@ -243,7 +282,7 @@ public class KeyboardFlowTest {
         measurePanel(panel, 320, 320);
         assertKeyBounds(panel);
         press(panel, "기호 페이지 전환");
-        assertNotNull(findKey(panel, "π"));
+        assertNotNull(findKey(panel, "€"));
     }
 
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -283,23 +322,44 @@ public class KeyboardFlowTest {
     }
 
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    public void exportPortraitHostPreviewsWhenRequested() throws IOException {
+    public void exportSettingsPreviewWhenRequested() throws IOException {
         Path dir = previewDirectory();
         SettingsActivity settings = Robolectric.buildActivity(SettingsActivity.class).setup().get();
         View page = settings.findViewById(android.R.id.content);
         measureExactly(page, 360, 740);
         writePng(dir, "settings-light.png", page);
+    }
+
+    @Test @Config(qualifiers = "ko-rKR-w411dp-h820dp-port-420dpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void exportPortraitHostPreviewsWhenRequested() throws IOException {
+        Path dir = previewDirectory();
+        SettingsActivity settings = Robolectric.buildActivity(SettingsActivity.class).setup().get();
+        KeyboardOptions.setNumberRow(settings, true);
         KeyboardPanel panel = new KeyboardPanel(settings, key -> {});
         panel.show(EditorPolicy.Page.KOREAN, false, false, "↵");
-        measurePanel(panel, 360, 740);
+        measurePanel(panel, 1080, 2153);
         writePng(dir, "keyboard-light.png", panel);
+        panel.show(EditorPolicy.Page.ENGLISH, false, false, "↵");
+        measurePanel(panel, 1080, 2153);
+        writePng(dir, "keyboard-english.png", panel);
+        panel.show(EditorPolicy.Page.KOREAN, false, false, "↵");
+        panel.show(EditorPolicy.Page.SYMBOLS, false, false, "↵");
+        measurePanel(panel, 1080, 2153);
+        writePng(dir, "keyboard-symbols-1.png", panel);
+        press(panel, "기호 페이지 전환");
+        measurePanel(panel, 1080, 2153);
+        writePng(dir, "keyboard-symbols-2.png", panel);
+        panel.show(EditorPolicy.Page.EMOJI, false, false, "↵");
+        measurePanel(panel, 1080, 2153);
+        writePng(dir, "keyboard-emoji.png", panel);
         KeyboardOptions.setTheme(settings, KeyboardOptions.DARK);
         panel.show(EditorPolicy.Page.KOREAN, false, false, "↵");
-        measurePanel(panel, 360, 740);
+        measurePanel(panel, 1080, 2153);
         writePng(dir, "keyboard-dark.png", panel);
         KeyboardOptions.setTheme(settings, KeyboardOptions.CONTRAST);
         panel.show(EditorPolicy.Page.KOREAN, false, false, "↵");
-        measurePanel(panel, 360, 740);
+        measurePanel(panel, 1080, 2153);
         writePng(dir, "keyboard-contrast.png", panel);
     }
 

@@ -5,7 +5,7 @@ import android.view.inputmethod.EditorInfo;
 
 /** Pure decisions derived from EditorInfo fields. Only integer flags are read; never editor text. */
 final class EditorPolicy {
-    enum Page { KOREAN, ENGLISH, SYMBOLS, NUMBER, PHONE, DATE }
+    enum Page { KOREAN, ENGLISH, SYMBOLS, EMOJI, NUMBER, PHONE, DATE }
 
     /** Returned by {@link #enterAction} when Enter should insert a line break or send a raw Enter key. */
     static final int ENTER_NEWLINE = -1;

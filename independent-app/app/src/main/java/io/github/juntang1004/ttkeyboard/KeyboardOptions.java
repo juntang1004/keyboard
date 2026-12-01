@@ -14,6 +14,8 @@ final class KeyboardOptions {
     private static final String HEIGHT = "height_percent";
     private static final String NUMBERS = "number_row";
     private static final String THEME = "theme";
+    private static final String KEY_SOUND = "key_sound";
+    private static final String KEY_VIBRATION = "key_vibration";
 
     private KeyboardOptions() {}
 
@@ -39,6 +41,22 @@ final class KeyboardOptions {
 
     static void setNumberRow(Context context, boolean visible) {
         prefs(context).edit().putBoolean(NUMBERS, visible).apply();
+    }
+
+    static boolean keySound(Context context) {
+        return prefs(context).getBoolean(KEY_SOUND, true);
+    }
+
+    static void setKeySound(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(KEY_SOUND, enabled).apply();
+    }
+
+    static boolean keyVibration(Context context) {
+        return prefs(context).getBoolean(KEY_VIBRATION, true);
+    }
+
+    static void setKeyVibration(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(KEY_VIBRATION, enabled).apply();
     }
 
     static String theme(Context context) {

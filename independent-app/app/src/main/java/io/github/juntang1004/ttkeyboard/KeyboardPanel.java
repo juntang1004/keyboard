@@ -12,6 +12,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
@@ -26,19 +27,29 @@ final class KeyboardPanel extends LinearLayout {
     private static final String[] KOREAN_SHIFT = {"ㅃㅉㄸㄲㅆㅛㅕㅑㅒㅖ", KOREAN[1], KOREAN[2]};
     private static final String[] ENGLISH = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
     private static final String[][] SYMBOLS = {
-            {"1234567890", "@#$%&*-+()", "!?'\"/:;"},
-            {"~`|•√π÷×¶∆", "£€¥¢^°={}\\", "[]<>_©®"}
+            {"+×÷=/_<>[]", "!@#$%^&*()", "-'\":;,?"},
+            {"`~\\|{}€£¥₩", "°•○●□■♤♡♢♧", "☆▪¤《》¡¿"}
     };
-    private static final String[] ASCII_SYMBOLS = {"~`|^\\[]{}=", "<>_!?#$%&*", ":'\"/;+@"};
+    private static final String[][] ASCII_SYMBOLS = {
+            {"+*-=/_<>[]", "!@#$%^&*()", "-'\":;,?"},
+            {"`~\\|{}()[]", "0123456789", "@#$&*?!"}
+    };
+    private static final String[][] EMOJI = {
+            {"😀", "😂", "😊", "😍", "😘", "😎", "😮", "😢", "😭", "😡"},
+            {"👍", "👎", "👏", "🙌", "🙏", "👋", "👌", "✌️", "💪"},
+            {"🎉", "✨", "🔥", "⭐", "💡", "✅", "🌈"}
+    };
 
     private final Listener listener;
     private EditorPolicy.Page basePage = EditorPolicy.Page.KOREAN;
+    private EditorPolicy.Page sourceTextPage = EditorPolicy.Page.KOREAN;
     private EditorPolicy.Page currentPage;
     private boolean asciiOnly;
     private boolean secondSymbols;
+    private boolean numberRow;
     private boolean compact;
-    private int height;
-    private int ink, paper, keyColor, function, accent, onAccent, stroke, ripple;
+    private float height;
+    private int ink, paper, keyColor, function, accent, onAccent, ripple;
     private boolean highContrast;
     private String signature;
     private String enterLabel;
@@ -64,21 +75,28 @@ final class KeyboardPanel extends LinearLayout {
         this.asciiOnly = asciiOnly;
     }
 
+    void setSourceTextPage(EditorPolicy.Page page) {
+        if (isAlphabet(page)) sourceTextPage = page;
+    }
+
     void show(EditorPolicy.Page page, boolean shifted, boolean capsLocked, String actionLabel) {
         Context context = getContext();
         Configuration config = getResources().getConfiguration();
         if (asciiOnly && EditorPolicy.isNumericPage(basePage)) page = basePage;
-        else if (asciiOnly && page == EditorPolicy.Page.KOREAN) page = EditorPolicy.Page.ENGLISH;
-        if (page != currentPage) secondSymbols = false;
+        else if (asciiOnly && (page == EditorPolicy.Page.KOREAN || page == EditorPolicy.Page.EMOJI))
+            page = EditorPolicy.Page.ENGLISH;
+        if (page != EditorPolicy.Page.SYMBOLS && page != EditorPolicy.Page.EMOJI) secondSymbols = false;
+        setSourceTextPage(page);
         currentPage = page;
         enterLabel = TextUtils.isEmpty(actionLabel) ? "엔터" : actionLabel;
         boolean dark = KeyboardOptions.isDark(context);
         highContrast = KeyboardOptions.highContrast(context);
-        boolean numberRow = KeyboardOptions.numberRow(context) && isAlphabet(page);
+        numberRow = KeyboardOptions.numberRow(context) && !EditorPolicy.isNumericPage(page);
         int percent = KeyboardOptions.heightPercent(context);
         String next = page + "|" + shifted + "|" + capsLocked + "|" + enterLabel + "|" + secondSymbols + "|" + dark + "|"
                 + highContrast + "|" + percent + "|" + numberRow + "|" + config.screenHeightDp + "|"
-                + config.screenWidthDp + "|" + config.fontScale + "|" + config.orientation + "|" + basePage + "|" + asciiOnly;
+                + config.screenWidthDp + "|" + config.fontScale + "|" + config.orientation + "|" + basePage + "|" + asciiOnly
+                + "|" + sourceTextPage;
         if (next.equals(signature)) return;
         signature = next;
         cancelKeyRepeats();
@@ -86,17 +104,19 @@ final class KeyboardPanel extends LinearLayout {
         compact = config.orientation == Configuration.ORIENTATION_LANDSCAPE;
         int rows = numberRow ? 5 : 4;
         int screen = config.screenHeightDp > 0 ? config.screenHeightDp : 640;
-        int barHeight = compact ? 34 : 48;
+        int barHeight = 38;
         int available = Math.round(screen * (compact ? .61f : .56f)) - barHeight - 8;
-        height = Math.max(24, Math.min(Math.round((compact ? 40 : 51) * percent / 100f), available / rows));
+        height = Math.max(24f, Math.min(54.5f * percent / 100f, available / (float) rows));
         palette(dark);
         setBackgroundColor(paper);
-        setPadding(dp(2), 0, dp(2), dp(compact ? 2 : 5));
+        setPadding(0, 0, 0, dp(compact ? 2 : 5));
         toolbar(barHeight);
         if (numberRow) letters(row(), "1234567890", true);
         if (isAlphabet(page)) alphabet(page, shifted, capsLocked);
         else if (page == EditorPolicy.Page.SYMBOLS) symbols();
+        else if (page == EditorPolicy.Page.EMOJI) emoji();
         else keypad(page);
+        if (!EditorPolicy.isNumericPage(page)) bottomRow();
     }
 
     private static boolean isAlphabet(EditorPolicy.Page page) {
@@ -110,7 +130,6 @@ final class KeyboardPanel extends LinearLayout {
         function = highContrast ? 0xff242424 : dark ? 0xff484350 : 0xffd5d1df;
         accent = highContrast ? 0xffffdf75 : dark ? 0xffd0bcff : 0xff51409d;
         onAccent = highContrast || dark ? 0xff201632 : 0xffffffff;
-        stroke = highContrast ? 0xffffffff : dark ? 0xff504c5a : 0xffd0cdd7;
         ripple = dark || highContrast ? 0x55ffffff : 0x33000000;
     }
 
@@ -123,6 +142,7 @@ final class KeyboardPanel extends LinearLayout {
             case KOREAN: label = "한국어 · 두벌식"; break;
             case ENGLISH: label = "English · QWERTY"; break;
             case SYMBOLS: label = "기호"; break;
+            case EMOJI: label = "이모지"; break;
             case PHONE: label = "전화번호"; break;
             case DATE: label = "날짜 · 시간"; break;
             default: label = "숫자";
@@ -151,57 +171,101 @@ final class KeyboardPanel extends LinearLayout {
         b.setPadding(0, 0, 0, 0);
         b.setContentDescription(label);
         b.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), null, null));
-        b.setOnClickListener(v -> listener.onKey(command));
-        if ("@left".equals(command) || "@right".equals(command)) repeatWhileHeld(b, command);
+        bindAction(b, command);
         bar.addView(b, new LayoutParams(dp(48), -1));
     }
 
     private void alphabet(EditorPolicy.Page page, boolean shifted, boolean capsLocked) {
         boolean ko = page == EditorPolicy.Page.KOREAN;
         String[] chars = ko ? (shifted ? KOREAN_SHIFT : KOREAN) : ENGLISH;
-        letters(row(), shifted ? chars[0].toUpperCase(Locale.ROOT) : chars[0], false);
+        firstRow(shifted ? chars[0].toUpperCase(Locale.ROOT) : chars[0]);
         LinearLayout middle = row();
-        spacer(middle, .5f);
+        spacer(middle, .44f);
         letters(middle, shifted ? chars[1].toUpperCase(Locale.ROOT) : chars[1], false);
-        spacer(middle, .5f);
+        spacer(middle, .44f);
         LinearLayout last = row();
-        String shiftLabel = ko ? "쌍자음" : "Shift";
-        String state = "꺼짐";
-        if (capsLocked) {
-            shiftLabel = "잠금";
-            state = "잠금";
-        } else if (shifted) {
-            shiftLabel = "한 번";
-            state = "한 번 켜짐";
-        }
+        String state = capsLocked ? "잠금" : shifted ? "한 번 켜짐" : "꺼짐";
         shiftDescription = (ko ? "쌍자음 전환, " : "대문자 전환, ") + state;
-        action(last, shiftLabel, "@shift", shiftDescription, 1.5f, shifted);
+        int icon = capsLocked ? R.drawable.ic_key_caps : shifted ? R.drawable.ic_key_shift_on : R.drawable.ic_key_shift;
+        iconKey(last, icon, "@shift", shiftDescription, 1.44f, shifted ? accent : function, shifted ? onAccent : ink);
         letters(last, shifted ? chars[2].toUpperCase(Locale.ROOT) : chars[2], false);
-        action(last, "⌫", "@backspace", "지우기", 1.5f, false);
-        LinearLayout bottom = row();
-        action(bottom, "?123", "@symbols", "숫자와 기호", 1.45f, false);
-        if (asciiOnly) literal(bottom, "@", 1.3f, false);
-        else action(bottom, ko ? "ABC" : "한글", "@language", ko ? "영어로 전환" : "한국어로 전환", 1.3f, false);
-        literal(bottom, ",", 0.8f, false);
-        space(bottom, ko ? "스페이스" : "space", 3.8f);
-        literal(bottom, ".", .8f, false);
-        enter(bottom, 1.85f);
+        deleteKey(last);
     }
 
     private void symbols() {
-        String[] page = secondSymbols && asciiOnly ? ASCII_SYMBOLS : SYMBOLS[secondSymbols ? 1 : 0];
-        letters(row(), page[0], false);
+        String[] page = (asciiOnly ? ASCII_SYMBOLS : SYMBOLS)[secondSymbols ? 1 : 0];
+        firstRow(page[0]);
         letters(row(), page[1], false);
-        LinearLayout third = row();
-        action(third, secondSymbols ? "1/2" : "2/2", "@more", "기호 페이지 전환", 1.5f, false);
-        letters(third, page[2], false);
-        action(third, "⌫", "@backspace", "지우기", 1.5f, false);
         LinearLayout last = row();
-        action(last, asciiOnly ? "ABC" : "가/ABC", "@symbols", "문자 자판으로", 2.1f, false);
-        literal(last, ",", 1f, false);
-        space(last, "스페이스", 4);
-        literal(last, ".", 1f, false);
-        enter(last, 1.9f);
+        action(last, secondSymbols ? "2/2" : "1/2", "@more", "기호 페이지 전환", 1.44f, false);
+        letters(last, page[2], false);
+        deleteKey(last);
+    }
+
+    private void emoji() {
+        firstRow(EMOJI[0]);
+        LinearLayout middle = row();
+        spacer(middle, .44f);
+        for (String glyph : EMOJI[1]) literal(middle, glyph, 1, false);
+        spacer(middle, .44f);
+        LinearLayout last = row();
+        literal(last, "❤️", 1.44f, false);
+        for (String glyph : EMOJI[2]) literal(last, glyph, 1, false);
+        deleteKey(last);
+    }
+
+    private void firstRow(String labels) {
+        String[] keys = new String[labels.length()];
+        for (int i = 0; i < labels.length(); i++) keys[i] = String.valueOf(labels.charAt(i));
+        firstRow(keys);
+    }
+
+    private void firstRow(String[] labels) {
+        LinearLayout row = row();
+        for (int i = 0; i < labels.length; i++) {
+            String label = labels[i];
+            Button key = button(label, label, label, 21, keyColor, ink, false);
+            if (!numberRow) {
+                String digit = String.valueOf((i + 1) % 10);
+                key.setOnLongClickListener(v -> {
+                    activate(v, digit);
+                    return true;
+                });
+                key.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+                    @Override public void onInitializeAccessibilityNodeInfo(View view, AccessibilityNodeInfo info) {
+                        super.onInitializeAccessibilityNodeInfo(view, info);
+                        info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
+                                AccessibilityNodeInfo.ACTION_LONG_CLICK, "숫자 " + digit + " 입력"));
+                    }
+                });
+                watchHeldKey(key, null);
+            }
+            add(row, key, 1);
+        }
+    }
+
+    private void bottomRow() {
+        LinearLayout bottom = row();
+        boolean onSymbols = currentPage == EditorPolicy.Page.SYMBOLS;
+        boolean onEmoji = currentPage == EditorPolicy.Page.EMOJI;
+        boolean sourceKorean = !asciiOnly && sourceTextPage == EditorPolicy.Page.KOREAN;
+        String mode = onSymbols ? (sourceKorean ? "가" : "ABC") : "#!1";
+        action(bottom, mode, "@symbols", onSymbols ? "문자 자판으로" : "숫자와 기호", 128, false);
+        if (asciiOnly) {
+            literal(bottom, "@", 104, false);
+            literal(bottom, "/", 104, false);
+        } else {
+            action(bottom, "한/영", "@language", sourceKorean ? "영어로 전환" : "한국어로 전환", 104, false);
+            iconKey(bottom, R.drawable.ic_emoji, "@emoji", onEmoji ? "이모지 닫기" : "이모지 자판",
+                    104, onEmoji ? accent : function, onEmoji ? onAccent : ink);
+        }
+        space(bottom, 408);
+        literal(bottom, ".", 104, false);
+        enter(bottom, 152);
+    }
+
+    private void deleteKey(LinearLayout row) {
+        iconKey(row, R.drawable.ic_key_delete, "@backspace", "지우기", 1.44f, function, ink);
     }
 
     private void keypad(EditorPolicy.Page page) {
@@ -213,12 +277,12 @@ final class KeyboardPanel extends LinearLayout {
             LinearLayout r = row();
             if (i < 3) {
                 letters(r, grid[i], false);
-                if (i == 0) action(r, "⌫", "@backspace", "지우기", 1.35f, false);
+                if (i == 0) iconKey(r, R.drawable.ic_key_delete, "@backspace", "지우기", 1.35f, function, ink);
                 else if (i == 1) action(r, "←", "@left", "커서 왼쪽", 1.35f, false);
                 else action(r, "→", "@right", "커서 오른쪽", 1.35f, false);
             } else {
                 for (char c : grid[i].toCharArray()) {
-                    if (c == ' ') space(r, "공백", 1);
+                    if (c == ' ') space(r, 1);
                     else literal(r, String.valueOf(c), 1, false);
                 }
                 if (!asciiOnly) action(r, "가/ABC", "@language", "문자 자판으로", 1.35f, false);
@@ -235,28 +299,35 @@ final class KeyboardPanel extends LinearLayout {
         add(r, button(label, label, label, auxiliary ? 17 : 21, keyColor, ink, false), weight);
     }
 
-    private void space(LinearLayout r, String label, float weight) {
-        add(r, button(label, "@space", "공백", 14, keyColor, ink, false), weight);
+    private void space(LinearLayout r, float weight) {
+        iconKey(r, R.drawable.ic_key_space, "@space", "공백", weight, keyColor, ink);
     }
 
     private void enter(LinearLayout r, float weight) {
         String label = "↵".equals(enterLabel) ? "엔터" : enterLabel;
         String description = "엔터".equals(label) ? "엔터 키" : "엔터, " + label;
-        action(r, label, "@enter", description, weight, true);
+        iconKey(r, R.drawable.ic_key_return, "@enter", description, weight, accent, onAccent);
     }
 
     private void action(LinearLayout r, String label, String key, String desc, float weight, boolean active) {
-        int font = label.equals("⌫") ? 23 : 15;
+        int font = label.equals("한/영") ? 12 : 15;
         add(r, button(label, key, desc, font, active ? accent : function, active ? onAccent : ink, false), weight);
+    }
+
+    private void iconKey(LinearLayout row, int resource, String key, String description,
+                         float weight, int background, int foreground) {
+        ImageButton button = new ImageButton(getContext());
+        button.setImageResource(resource);
+        button.setImageTintList(ColorStateList.valueOf(foreground));
+        button.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+        styleKey(button, key, description, background, false);
+        add(row, button, weight);
     }
 
     private Button button(String label, String key, String desc, int font, int bg, int fg, boolean flat) {
         Button b = new Button(getContext());
         b.setMinWidth(0);
-        b.setMinimumWidth(0);
         b.setMinHeight(0);
-        b.setMinimumHeight(0);
-        b.setStateListAnimator(null);
         b.setMaxLines(1);
         b.setEllipsize(TextUtils.TruncateAt.END);
         b.setIncludeFontPadding(false);
@@ -268,30 +339,46 @@ final class KeyboardPanel extends LinearLayout {
         // Use the known row height so labels also have a size on the first pass.
         float scaledFont = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, font,
                 getResources().getDisplayMetrics());
-        int rowHeight = flat ? (compact ? 34 : 48) : height;
+        float rowHeight = flat ? 38 : height;
         b.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.min(scaledFont, dp(rowHeight) * .62f));
         b.setText(label);
+        styleKey(b, key, desc, bg, flat);
+        return b;
+    }
+
+    private void styleKey(View b, String key, String desc, int bg, boolean flat) {
         b.setContentDescription(desc);
+        b.setStateListAnimator(null);
+        b.setMinimumWidth(0);
+        b.setMinimumHeight(0);
         GradientDrawable face = new GradientDrawable();
         face.setColor(bg);
         face.setCornerRadius(dp(6));
-        if (!flat) face.setStroke(dp(1), stroke);
+        if (!flat && highContrast) face.setStroke(dp(1), 0xffffffff);
         RippleDrawable pressed = new RippleDrawable(ColorStateList.valueOf(ripple), face, null);
-        int dx = flat ? 0 : dp(1);
-        int dy = flat ? 0 : dp(compact ? 1 : 2);
+        int dx = flat ? 0 : dp(2.25f);
+        int dy = flat ? 0 : dp(3.25f);
         b.setBackground(new InsetDrawable(pressed, dx, dy, dx, dy));
         b.setPadding(dx, dy, dx, dy);
-        b.setOnClickListener(v -> {
-            if ("@more".equals(key)) {
-                secondSymbols = !secondSymbols;
-                show(currentPage, false, false, enterLabel);
-            } else {
-                listener.onKey(key);
-                if ("@shift".equals(key)) announceForAccessibility(shiftDescription);
-            }
-        });
+        bindAction(b, key);
+    }
+
+    private void bindAction(View b, String key) {
+        b.setSoundEffectsEnabled(false);
+        b.setHapticFeedbackEnabled(false);
+        b.setOnClickListener(v -> activate(v, key));
         if ("@backspace".equals(key) || "@left".equals(key) || "@right".equals(key)) repeatWhileHeld(b, key);
-        return b;
+    }
+
+    private void activate(View button, String key) {
+        KeyFeedback.play(button, key);
+        if ("@more".equals(key)) {
+            secondSymbols = !secondSymbols;
+            show(currentPage, false, false, enterLabel);
+        } else {
+            listener.onKey(key);
+            if ("@shift".equals(key)) announceForAccessibility(shiftDescription);
+        }
     }
 
     private void repeatWhileHeld(View button, String key) {
@@ -299,15 +386,19 @@ final class KeyboardPanel extends LinearLayout {
             @Override public void run() {
                 if (heldRepeatKey != button || !button.isPressed()
                         || !button.isAttachedToWindow() || !button.isShown()) return;
-                listener.onKey(key);
+                activate(button, key);
                 if (heldRepeatKey == button) button.postDelayed(this, 90);
             }
         };
         button.setOnLongClickListener(v -> {
             if (heldRepeatKey == button) repeat.run();
-            else if (!button.isPressed()) listener.onKey(key); // Accessibility long-click.
+            else if (!button.isPressed()) activate(button, key); // Accessibility long-click.
             return true;
         });
+        watchHeldKey(button, repeat);
+    }
+
+    private void watchHeldKey(View button, Runnable repeat) {
         button.setOnTouchListener((v, event) -> {
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
@@ -315,7 +406,7 @@ final class KeyboardPanel extends LinearLayout {
                 heldRepeatKey = button;
                 repeatAction = repeat;
             } else if (heldRepeatKey == button && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)) {
-                button.removeCallbacks(repeat);
+                if (repeat != null) button.removeCallbacks(repeat);
                 heldRepeatKey = null;
                 repeatAction = null;
             }
@@ -325,7 +416,7 @@ final class KeyboardPanel extends LinearLayout {
 
     void cancelKeyRepeats() {
         if (heldRepeatKey == null) return;
-        heldRepeatKey.removeCallbacks(repeatAction);
+        if (repeatAction != null) heldRepeatKey.removeCallbacks(repeatAction);
         heldRepeatKey.cancelPendingInputEvents();
         heldRepeatKey.setPressed(false);
         heldRepeatKey = null;
@@ -352,7 +443,7 @@ final class KeyboardPanel extends LinearLayout {
         row.addView(child, new LayoutParams(0, -1, weight));
     }
 
-    private int dp(int value) {
+    private int dp(float value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 }

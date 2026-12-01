@@ -46,6 +46,7 @@ final class EditorAdapter {
     private boolean numericPin;
     private Page page = Page.KOREAN;
     private Page returnPage = Page.KOREAN;
+    private Page emojiReturnPage = Page.KOREAN;
     private Page textPage = Page.KOREAN;
     private boolean shifted;
     private boolean capsLock;
@@ -70,6 +71,7 @@ final class EditorAdapter {
 
     Page page() { return page; }
     Page basePage() { return basePage; }
+    Page textPage() { return textPage; }
     boolean limitKeyboard() { return asciiOnly || numericPin; }
     boolean shifted() { return shifted || capsLock; }
     boolean capsLocked() { return capsLock; }
@@ -96,6 +98,7 @@ final class EditorAdapter {
         basePage = initial;
         page = initial;
         returnPage = initial;
+        emojiReturnPage = initial;
         if (EditorPolicy.isTextPage(initial)) textPage = initial;
         shifted = false;
         capsLock = false;
@@ -196,6 +199,16 @@ final class EditorAdapter {
                 setPage(basePage);
                 return true;
             case "@symbols": return symbols();
+            case "@emoji":
+                if (limitKeyboard()) return false;
+                flush();
+                if (page == Page.EMOJI) {
+                    setPage(emojiReturnPage);
+                } else {
+                    emojiReturnPage = page;
+                    setPage(Page.EMOJI);
+                }
+                return true;
             default: return false; // @settings, @ime and @more are handled by the service or panel.
         }
     }
@@ -379,10 +392,9 @@ final class EditorAdapter {
         if (limitKeyboard()) return false;
         flush();
         Page next;
-        if (EditorPolicy.isTextPage(page)) {
-            next = page == Page.KOREAN ? Page.ENGLISH : Page.KOREAN;
-        } else if (page == Page.SYMBOLS && EditorPolicy.isTextPage(returnPage)) {
-            next = returnPage;
+        if (EditorPolicy.isTextPage(page) || page == Page.EMOJI
+                || (page == Page.SYMBOLS && EditorPolicy.isTextPage(returnPage))) {
+            next = textPage == Page.KOREAN ? Page.ENGLISH : Page.KOREAN;
         } else {
             next = textPage;
         }
@@ -396,7 +408,8 @@ final class EditorAdapter {
         if (page == Page.SYMBOLS) {
             setPage(returnPage);
         } else {
-            returnPage = page;
+            if (page != Page.EMOJI) returnPage = page;
+            else if (emojiReturnPage != Page.SYMBOLS) returnPage = emojiReturnPage;
             setPage(Page.SYMBOLS);
         }
         return true;

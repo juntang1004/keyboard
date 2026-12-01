@@ -22,6 +22,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
+import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -84,6 +85,7 @@ public final class SettingsActivity extends Activity {
         addStatus(page, contrast);
         addTest(page);
         addAppearance(page);
+        addFeedback(page);
         setContentView(scroll);
         frame.requestFocus();
         Object retained = getLastNonConfigurationInstance();
@@ -228,13 +230,17 @@ public final class SettingsActivity extends Activity {
         page.addView(sample, full(8));
     }
 
-    private void addAppearance(LinearLayout page) {
-        addSection(page, R.string.tt_appearance);
+    private LinearLayout addSettingsGroup(LinearLayout page, int title) {
+        addSection(page, title);
         LinearLayout options = column();
         options.setBackground(round(surface, 14, border, 1));
         options.setPadding(dp(14), dp(5), dp(14), dp(5));
         page.addView(options, full(8));
+        return options;
+    }
 
+    private void addAppearance(LinearLayout page) {
+        LinearLayout options = addSettingsGroup(page, R.string.tt_appearance);
         LinearLayout height = row();
         height.setMinimumHeight(dp(44));
         icon(height, R.drawable.ic_height);
@@ -263,19 +269,8 @@ public final class SettingsActivity extends Activity {
         options.addView(slider, new LinearLayout.LayoutParams(MATCH, dp(48)));
         divider(options);
 
-        Switch numbers = new Switch(this);
-        numbers.setId(R.id.tt_number_switch);
-        numbers.setText(R.string.tt_number_row);
-        numbers.setTextSize(16);
-        numbers.setTextColor(ink);
-        numbers.setMinimumHeight(dp(56));
-        numbers.setCompoundDrawablePadding(dp(12));
-        numbers.setCompoundDrawablesRelativeWithIntrinsicBounds(getDrawable(R.drawable.ic_number_row), null, null, null);
-        numbers.setCompoundDrawableTintList(ColorStateList.valueOf(accent));
-        numbers.setSwitchPadding(dp(8));
-        numbers.setChecked(KeyboardOptions.numberRow(this));
-        numbers.setOnCheckedChangeListener((button, value) -> KeyboardOptions.setNumberRow(this, value));
-        options.addView(numbers, full(0));
+        addSwitch(options, R.id.tt_number_switch, R.string.tt_number_row, R.drawable.ic_number_row,
+                KeyboardOptions.numberRow(this), (button, value) -> KeyboardOptions.setNumberRow(this, value));
         divider(options);
 
         Button theme = new Button(this);
@@ -296,6 +291,32 @@ public final class SettingsActivity extends Activity {
         theme.setStateListAnimator(null);
         theme.setOnClickListener(v -> pickTheme());
         options.addView(theme, full(0));
+    }
+
+    private void addFeedback(LinearLayout page) {
+        LinearLayout group = addSettingsGroup(page, R.string.tt_key_feedback);
+        addSwitch(group, R.id.tt_sound_switch, R.string.tt_key_sound, R.drawable.ic_sound,
+                KeyboardOptions.keySound(this), (button, value) -> KeyboardOptions.setKeySound(this, value));
+        divider(group);
+        addSwitch(group, R.id.tt_vibration_switch, R.string.tt_key_vibration, R.drawable.ic_vibration,
+                KeyboardOptions.keyVibration(this), (button, value) -> KeyboardOptions.setKeyVibration(this, value));
+    }
+
+    private void addSwitch(LinearLayout group, int id, int label, int icon, boolean checked,
+                           CompoundButton.OnCheckedChangeListener listener) {
+        Switch toggle = new Switch(this);
+        toggle.setId(id);
+        toggle.setText(label);
+        toggle.setTextSize(16);
+        toggle.setTextColor(ink);
+        toggle.setMinimumHeight(dp(56));
+        toggle.setCompoundDrawablePadding(dp(12));
+        toggle.setCompoundDrawablesRelativeWithIntrinsicBounds(getDrawable(icon), null, null, null);
+        toggle.setCompoundDrawableTintList(ColorStateList.valueOf(accent));
+        toggle.setSwitchPadding(dp(8));
+        toggle.setChecked(checked);
+        toggle.setOnCheckedChangeListener(listener);
+        group.addView(toggle, full(0));
     }
 
     private void updateHeightLabel(TextView value, SeekBar bar) {

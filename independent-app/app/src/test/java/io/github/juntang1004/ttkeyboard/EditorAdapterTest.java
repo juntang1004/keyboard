@@ -399,7 +399,32 @@ public class EditorAdapterTest {
         keys("@symbols");
         assertEquals(Page.ENGLISH, adapter.page());
         keys("@language", "@symbols", "@language");
-        assertEquals("language key on symbols returns to the text page", Page.KOREAN, adapter.page());
+        assertEquals("language key on symbols switches to the other language", Page.ENGLISH, adapter.page());
+    }
+
+    @Test
+    public void emojiClosesCompositionAndReturnsToItsOrigin() {
+        typeEach("ㄱㅏ");
+        keys("@symbols", "@emoji", "👩‍💻", "@emoji");
+        assertEquals("가👩‍💻", editor.visible());
+        assertEquals(Page.SYMBOLS, adapter.page());
+        keys("@symbols");
+        assertEquals(Page.KOREAN, adapter.page());
+        keys("@language", "@emoji", "@symbols", "@symbols");
+        assertEquals(Page.ENGLISH, adapter.page());
+        keys("@emoji", "@language");
+        assertEquals(Page.KOREAN, adapter.page());
+    }
+
+    @Test
+    public void emojiCommandCannotEscapeRestrictedFields() {
+        start(TEXT, EditorInfo.IME_FLAG_FORCE_ASCII);
+        keys("@emoji", "🙂");
+        assertEquals(Page.ENGLISH, adapter.page());
+        start(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD, 0);
+        keys("@emoji", "🙂");
+        assertEquals(Page.NUMBER, adapter.page());
+        assertEquals("", editor.visible());
     }
 
     @Test

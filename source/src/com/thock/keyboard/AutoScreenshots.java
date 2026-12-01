@@ -30,9 +30,6 @@ import java.util.concurrent.Executors;
 /** Copies newly published screenshot images from the shared media index. */
 public final class AutoScreenshots extends JobService {
     private static final Uri IMAGES = Media.EXTERNAL_CONTENT_URI;
-    // Notifications can name a concrete volume or its Files collection, while the query
-    // uses the merged external Images collection. Watch the common MediaStore ancestor.
-    private static final Uri MEDIA_CHANGES = Uri.parse("content://" + android.provider.MediaStore.AUTHORITY);
     private static final int JOB = 8314;
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static final Executor worker = Executors.newSingleThreadExecutor();
@@ -41,38 +38,20 @@ public final class AutoScreenshots extends JobService {
     private static volatile long revision;
     private JobParameters running;
 
-    private static SharedPreferences prefs(Context c) {
-        return c.getSharedPreferences("auto_screenshots", MODE_PRIVATE);
-    }
-
-    private static String permission() {
-        return Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_IMAGES"
-                : "android.permission.READ_EXTERNAL_STORAGE";
-    }
-
-    static boolean enabled(Context c) {
-        return prefs(c).getBoolean("enabled", false)
-                && c.checkSelfPermission(permission()) == PackageManager.PERMISSION_GRANTED;
-    }
-
-    private static boolean active(Context c) {
-        return enabled(c) && new Prefs(c).getClipboard();
-    }
-
-    static synchronized void reset(Context c) {
-        revision++;
-        prefs(c).edit().putLong("since", System.currentTimeMillis()).remove("checked").apply();
-    }
-
-    static void configure(Context c, boolean on) {
-        reset(c);
-        prefs(c).edit().putBoolean("enabled", on).apply();
-        refresh(c);
-    }
-
-    /** Keep observing with the application context when the IME window closes. */
-    static void refresh(Context context) {
-        Context c = context.getApplicationContext();
+    private static synchronized SharedPreferences prefs(Context c) {
+        SharedPreferences p = c.getSharedPreferences("auto_screenshots", MODE_PRIVATE);
+        if (p.contains("combined_history")) return p;
+        boolean configured = p.contains("enabled");
+        boolean wasOn = p.getBoolean("enabled", false);
+        boolean granted = hasPhotoAccess(c);
+        SharedPreferences.Editor e = p.edit().remove("enabled").putBoolean("combined_history", true);
+        if (configured) e.putBoolean("photo_requested", true);
+        // Older builds also wrote false after a denied permission request. If access is
+        // already granted, preserve an ambiguous old false until the user chooses inclusion.
+        if (configured && !wasOn && granted) e.putBoolean("legacy_opt_out", true);
+        if (!wasOn || !granted || !new Prefs(c).getClipboard()) {
+            e.remove("since").remove("checked").remove("seen");
+        }
         // An update keeps the old persisted picker grant until the app releases it.
         SharedPreferences legacy = c.getSharedPreferences("screenshot_folder", MODE_PRIVATE);
         String tree = legacy.getString("tree", null);
@@ -83,8 +62,57 @@ public final class AutoScreenshots extends JobService {
             } catch (SecurityException alreadyReleased) { /* The user may have revoked it. */ }
             legacy.edit().clear().apply();
         }
+        e.apply();
+        return p;
+    }
+
+    private static String permission() {
+        return Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_IMAGES"
+                : "android.permission.READ_EXTERNAL_STORAGE";
+    }
+
+    static boolean hasPhotoAccess(Context c) {
+        return c.checkSelfPermission(permission()) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    // A previous explicit opt-out is honored until the user enables the combined history.
+    static boolean previouslyDisabled(Context c) {
+        return prefs(c).getBoolean("legacy_opt_out", false);
+    }
+
+    private static boolean active(Context c) {
+        return new Prefs(c).getClipboard() && hasPhotoAccess(c) && !previouslyDisabled(c);
+    }
+
+    static synchronized void reset(Context c) {
+        revision++;
+        prefs(c).edit().putLong("since", System.currentTimeMillis()).remove("checked").apply();
+    }
+
+    static synchronized void includeNewScreenshots(Context c) {
+        reset(c);
+        prefs(c).edit().remove("legacy_opt_out").apply();
+    }
+
+    /** Initialize the time floor once, even on upgrades that never used gallery capture. */
+    private static synchronized boolean prepare(Context c) {
+        SharedPreferences p = prefs(c);
+        boolean collecting = active(c);
+        if (collecting != p.contains("since")) {
+            revision++;
+            SharedPreferences.Editor e = p.edit().remove("checked").remove("seen");
+            if (collecting) e.putLong("since", System.currentTimeMillis());
+            else e.remove("since");
+            e.apply();
+        }
+        return collecting;
+    }
+
+    /** Keep observing with the application context when the IME window closes. */
+    static void refresh(Context context) {
+        Context c = context.getApplicationContext();
         JobScheduler jobs = c.getSystemService(JobScheduler.class);
-        if (!active(c)) {
+        if (!prepare(c)) {
             if (observer != null) c.getContentResolver().unregisterContentObserver(observer);
             observer = null;
             if (jobs.getPendingJob(JOB) != null) jobs.cancel(JOB);
@@ -94,20 +122,12 @@ public final class AutoScreenshots extends JobService {
             observer = new ContentObserver(main) {
                 @Override public void onChange(boolean self, Uri uri) { enqueue(c); }
             };
-            c.getContentResolver().registerContentObserver(MEDIA_CHANGES, true, observer);
+            c.getContentResolver().registerContentObserver(IMAGES, true, observer);
         }
-        JobInfo job = jobs.getPendingJob(JOB);
-        if (job == null || job.getTriggerContentUris() == null
-                || job.getTriggerContentUris().length != 1
-                || !MEDIA_CHANGES.equals(job.getTriggerContentUris()[0].getUri())) schedule(c);
+        JobInfo pending = jobs.getPendingJob(JOB);
+        JobInfo.TriggerContentUri[] triggers = pending == null ? null : pending.getTriggerContentUris();
+        if (triggers == null || triggers.length != 1 || !IMAGES.equals(triggers[0].getUri())) schedule(c);
         enqueue(c);
-    }
-
-    static boolean checkRecent(Context context) {
-        Context c = context.getApplicationContext();
-        if (!active(c)) return false;
-        enqueue(c);
-        return true;
     }
 
     private static void enqueue(Context c) {
@@ -121,14 +141,14 @@ public final class AutoScreenshots extends JobService {
 
     private static void schedule(Context c) {
         JobInfo job = new JobInfo.Builder(JOB, new ComponentName(c, AutoScreenshots.class))
-                .addTriggerContentUri(new JobInfo.TriggerContentUri(MEDIA_CHANGES,
+                .addTriggerContentUri(new JobInfo.TriggerContentUri(IMAGES,
                         JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS))
                 .setTriggerContentUpdateDelay(500).setTriggerContentMaxDelay(1000).build();
         c.getSystemService(JobScheduler.class).schedule(job);
     }
 
     @Override public boolean onStartJob(JobParameters params) {
-        if (!active(this)) return false;
+        if (!prepare(this)) return false;
         running = params;
         worker.execute(() -> {
             scan(getApplicationContext());
@@ -148,7 +168,7 @@ public final class AutoScreenshots extends JobService {
     }
 
     private static void scan(Context c) {
-        if (!active(c)) return;
+        if (!prepare(c)) return;
         SharedPreferences p = prefs(c);
         long now = System.currentTimeMillis() / 1000;
         long token, lower;
@@ -191,15 +211,27 @@ public final class AutoScreenshots extends JobService {
     }
 
     public static final class PermissionActivity extends Activity {
-        static void enable(Activity owner) {
+        static void requestIfNew(Activity owner) {
+            if (!hasPhotoAccess(owner) && !prefs(owner).getBoolean("photo_requested", false)) request(owner);
+        }
+
+        static void request(Activity owner) {
             owner.startActivity(new Intent(owner, PermissionActivity.class));
         }
 
         @Override protected void onCreate(Bundle saved) {
             super.onCreate(saved);
             if (saved != null) return;
-            if (checkSelfPermission(permission()) == PackageManager.PERMISSION_GRANTED) finishRequest();
-            else requestPermissions(Build.VERSION.SDK_INT >= 34
+            if (hasPhotoAccess(this)) { finishRequest(); return; }
+            if (prefs(this).getBoolean("photo_requested", false)
+                    && !shouldShowRequestPermissionRationale(permission())) {
+                startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", getPackageName(), null)));
+                finish();
+                return;
+            }
+            prefs(this).edit().putBoolean("photo_requested", true).apply();
+            requestPermissions(Build.VERSION.SDK_INT >= 34
                     ? new String[]{permission(), "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"}
                     : new String[]{permission()}, 1);
         }
@@ -210,10 +242,11 @@ public final class AutoScreenshots extends JobService {
         }
 
         private void finishRequest() {
-            boolean granted = checkSelfPermission(permission()) == PackageManager.PERMISSION_GRANTED;
-            configure(this, granted);
+            boolean granted = hasPhotoAccess(this);
+            if (granted) includeNewScreenshots(this);
+            refresh(this);
             Toast.makeText(this, granted ? "새 스크린샷을 클립보드에도 저장해요"
-                    : "자동 저장을 쓰려면 앱 권한에서 사진 전체 접근을 허용해 주세요", Toast.LENGTH_LONG).show();
+                    : "새 스크린샷을 보관하려면 사진 전체 접근을 허용해 주세요", Toast.LENGTH_LONG).show();
             finish();
         }
     }

@@ -43,7 +43,7 @@ final class ClipboardCheck {
             try { report = describe(app); }
             catch (SecurityException e) { report = "시스템 클립보드 읽기 권한 없음"; }
             catch (RuntimeException e) { report = "시스템 응답 오류 · " + e.getClass().getSimpleName(); }
-            String text = "복사 진단  4.0.4\n" + report;
+            String text = "복사 진단  4.0.5\n" + report;
             anchor.post(() -> {
                 if (!popup.isShowing()) return;
                 body.setText(text);

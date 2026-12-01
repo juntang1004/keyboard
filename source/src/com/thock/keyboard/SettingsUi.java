@@ -90,8 +90,13 @@ public final class SettingsUi {
         });
         styleWindow();
         root.getViewTreeObserver().addOnWindowFocusChangeListener(f -> {
-            // only refresh when the keyboard on/selected status really changed (e.g. back from system settings)
-            if (!f || !current().equals("home")) return;
+            if (!f) return;
+            if ("clip".equals(current())) {
+                AutoScreenshots.refresh(a);
+                show("clip", false);
+                return;
+            }
+            if (!"home".equals(current())) return;
             String st = imeEnabled() + "/" + imeDefault();
             if (!st.equals(lastImeStatus)) { lastImeStatus = st; show("home", false); }
         });
@@ -994,34 +999,28 @@ public final class SettingsUi {
     private View pageClip() {
         LinearLayout b = scaffold("클립보드", null, true);
         LinearLayout c = card(b, null);
-        switchRow(c, "클립보드 기록", "복사한 글과 이미지를 최근 30개까지 저장해요",
+        switchRow(c, "클립보드 기록", "복사한 글·이미지와 새 스크린샷을 최근 30개까지 저장해요",
                 prefs.getClipboard(), on -> {
-                    AutoScreenshots.reset(a);
                     prefs.setClipboard(on);
+                    if (on) AutoScreenshots.includeNewScreenshots(a);
+                    AutoScreenshots.refresh(a);
+                    show("clip", false);
+                    if (on) AutoScreenshots.PermissionActivity.requestIfNew(a);
+                });
+        if (prefs.getClipboard()) {
+            if (!AutoScreenshots.hasPhotoAccess(a)) {
+                divider(c);
+                navRow(c, LineIcon.CLIPBOARD, "새 스크린샷을 위한 사진 접근", "권한 설정",
+                        () -> AutoScreenshots.PermissionActivity.request(a));
+            } else if (AutoScreenshots.previouslyDisabled(a)) {
+                divider(c);
+                navRow(c, LineIcon.CLIPBOARD, "이전에 제외한 스크린샷", "기록에 포함", () -> {
+                    AutoScreenshots.includeNewScreenshots(a);
                     AutoScreenshots.refresh(a);
                     show("clip", false);
                 });
-        divider(c);
-        if (prefs.getClipboard()) {
-            navRow(c, LineIcon.CLIPBOARD, "스크린샷 자동 저장", AutoScreenshots.enabled(a) ? "켜짐" : "꺼짐",
-                    () -> {
-                        if (AutoScreenshots.enabled(a)) {
-                            AutoScreenshots.configure(a, false);
-                            show("clip", false);
-                            return;
-                        }
-                        b.getViewTreeObserver().addOnWindowFocusChangeListener(new android.view.ViewTreeObserver.OnWindowFocusChangeListener() {
-                            public void onWindowFocusChanged(boolean focused) {
-                                if (!focused) return;
-                                b.getViewTreeObserver().removeOnWindowFocusChangeListener(this);
-                                if (b.isAttachedToWindow() && "clip".equals(current())) b.post(() -> {
-                                    if (b.isAttachedToWindow() && "clip".equals(current())) show("clip", false);
-                                });
-                            }
-                        });
-                        AutoScreenshots.PermissionActivity.enable(a);
-                    });
-            note(b, "자동 저장을 켜면 새 스크린샷을 키보드에 복사해요. 보관된 이미지는 갤러리에서 지워도 붙여넣을 수 있어요.");
+            }
+            note(b, "사진 전체 접근을 허용하면 새 스크린샷도 함께 보관해요. 갤러리에서 원본을 지워도 보관한 이미지를 붙여넣을 수 있어요.");
         }
         note(b, "키보드 위 📋 클립 버튼이나 !#1 키를 길게 누르면 기록이 열려요. 비밀번호처럼 '민감'으로 표시된 복사는 저장하지 않아요.");
         int count = MixedClips.items(a).size();

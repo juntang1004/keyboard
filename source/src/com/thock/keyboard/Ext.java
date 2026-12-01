@@ -381,11 +381,11 @@ public final class Ext {
             @Override protected void onWindowVisibilityChanged(int visibility) {
                 super.onWindowVisibilityChanged(visibility);
                 if (svc != s) return;
-                H.removeCallbacks(pollScreenshots);
-                if (visibility == View.VISIBLE) {
-                    H.post(Ext::readPrimaryClip);
-                    H.post(pollScreenshots);
-                }
+                if (visibility == View.VISIBLE) H.post(() -> {
+                    if (svc != s) return;
+                    AutoScreenshots.refresh(s);
+                    readPrimaryClip();
+                });
             }
         };
         outer.setOrientation(LinearLayout.VERTICAL);
@@ -800,14 +800,6 @@ public final class Ext {
     private static android.content.ClipboardManager clipMgr;
     private static android.content.ClipboardManager.OnPrimaryClipChangedListener clipListener;
 
-    private static final Runnable pollScreenshots = new Runnable() {
-        @Override public void run() {
-            if (svc == null || toolbar == null
-                    || toolbar.getWindowVisibility() != View.VISIBLE || !toolbar.isAttachedToWindow()) return;
-            if (AutoScreenshots.checkRecent(svc)) H.postDelayed(this, 3000);
-        }
-    };
-
     private static void watchClipboard() {
         AutoScreenshots.refresh(svc);
         if (clipMgr != null && clipListener != null) clipMgr.removePrimaryClipChangedListener(clipListener);
@@ -1024,7 +1016,7 @@ public final class Ext {
         boolean was = clipOpen();
         closeTools();
         if (!was && clipPanel != null) {
-            AutoScreenshots.checkRecent(svc);
+            AutoScreenshots.refresh(svc);
             readPrimaryClip();
             finishComposing();
             int height = Math.max(stackRef.getHeight(), rootRef.getHeight());

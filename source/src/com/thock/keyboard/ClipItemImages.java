@@ -70,16 +70,9 @@ final class ClipItemImages {
             return;
         }
         String authority = providerName(uri);
-        if (authority == null) return;
-        // A media image may be shared inside HTML. Android enforces the keyboard's media
-        // read permission on the original URI, including selected-photo and profile limits.
-        java.util.List<String> path = uri.getPathSegments();
-        if (android.provider.MediaStore.AUTHORITY.equals(authority) && path.size() == 4
-                && "images".equals(path.get(1)) && "media".equals(path.get(2))
-                && android.text.TextUtils.isDigitsOnly(path.get(3))) {
-            result.add(uri);
-            return;
-        }
+        // An embedded media link can name any gallery item. Only a URI grant above
+        // authorizes importing it here; automatic screenshots are selected separately.
+        if (authority == null || android.provider.MediaStore.AUTHORITY.equals(authority)) return;
         android.content.pm.ProviderInfo provider = c.getPackageManager().resolveContentProvider(authority, 0);
         if (provider == null || !provider.exported || provider.readPermission != null
                 || provider.applicationInfo.uid == Process.myUid()) return;

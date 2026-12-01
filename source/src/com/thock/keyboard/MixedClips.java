@@ -19,6 +19,7 @@ import java.util.concurrent.Executors;
 
 /** The clipboard index contains text or private image handles, ordered by copy time. */
 final class MixedClips {
+    static final String SKETCH_LABEL = "스케치";
     static final class Item {
         final String value;
         final boolean image;
@@ -48,11 +49,6 @@ final class MixedClips {
     private static final java.util.HashSet<Long> inFlight = new java.util.HashSet<>();
     private static boolean loaded;
     private static long observed, epoch;
-    private static long checkTime;
-    private static String checkResult = "처리 이력 없음";
-    static synchronized String resultFor(long time) {
-        return checkTime == time ? checkResult : "이번 항목의 처리 이력 없음";
-    }
     private static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("mixed_clips", Context.MODE_PRIVATE);
     }
@@ -112,25 +108,29 @@ final class MixedClips {
         Context c = context.getApplicationContext();
         items(c);
         ClipDescription d = data.getDescription();
+        // The export records its own history, even when focus changes before this listener runs.
+        if (data.getItemCount() == 1 && SKETCH_LABEL.equals(d.getLabel())
+                && ClipImages.isPublishedSketch(c, data.getItemAt(0).getUri())) return;
         long t = d.getTimestamp();
         if (d.getExtras() != null && d.getExtras().getBoolean("android.content.extra.IS_SENSITIVE", false)) return;
         if (!new Prefs(c).getClipboard() || (t > 0 && (t == observed || !inFlight.add(t)))) return;
         long time = t > 0 ? t : System.currentTimeMillis();
         long token = epoch;
-        checkTime = t;
-        checkResult = "처리 중";
         copies.execute(() -> {
             boolean done = true;
-            int candidates = 0, saved = 0, texts = 0;
+            boolean recorded = false;
             try {
                 for (int i = 0; i < data.getItemCount(); i++) {
                     ClipData.Item item = data.getItemAt(i);
                     java.util.Set<Uri> sources = ClipItemImages.sources(c, item, d.hasMimeType("text/html"));
-                    candidates += sources.size();
                     boolean copied = false;
                     for (Uri source : sources) {
-                        if (importImage(c, source, time, token, false, () -> true)) { copied = true; saved++; }
-                        else done = false;
+                        if (importImage(c, source, time, token, false, () -> true)) {
+                            copied = true;
+                            recorded = true;
+                        } else {
+                            done = false;
+                        }
                     }
                     CharSequence text = item.getText();
                     if (!copied && text != null && text.length() > 0 && text.length() <= 100000) {
@@ -138,7 +138,7 @@ final class MixedClips {
                         if (!plain.equals("\uFFFC")) synchronized (MixedClips.class) {
                             if (token == epoch && new Prefs(c).getClipboard()) {
                                 remember(c, new Item(plain, false, time));
-                                texts++;
+                                recorded = true;
                             }
                         }
                     }
@@ -149,16 +149,24 @@ final class MixedClips {
             } finally {
                 synchronized (MixedClips.class) {
                     inFlight.remove(t);
-                    if (checkTime == t)
-                        checkResult = "이미지 후보 " + candidates + " · 저장 " + saved + " · 글 " + texts
-                                + (done ? "" : " · 읽기/저장 실패");
-                    if (t > 0 && done && (saved > 0 || texts > 0) && token == epoch) {
+                    if (t > 0 && done && recorded && token == epoch) {
                         observed = t;
                         prefs(c).edit().putLong("observed", t).apply();
                     }
                 }
             }
         });
+    }
+
+    static synchronized long beginSketch(Context c) {
+        return new Prefs(c).getClipboard() ? epoch : -1;
+    }
+
+    static synchronized void finishSketch(Context c, Uri uri, boolean published, long token) {
+        if (token == epoch && new Prefs(c).getClipboard())
+            remember(c, new Item(uri.toString(), true, System.currentTimeMillis()));
+        Uri previous = ClipImages.finishSketch(c, uri, published);
+        if (previous != null && !contains(c, previous)) ClipImages.remove(c, previous);
     }
 
     /** Imports an image from the shared screenshot index. */

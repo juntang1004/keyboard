@@ -1,11 +1,15 @@
 package com.thock.keyboard;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.inputmethodservice.InputMethodService;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -17,6 +21,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.ExtractedText;
 import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
@@ -24,6 +29,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 
@@ -31,6 +37,8 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 
 /**
  * Patch helper injected into 도록키보드.
@@ -47,6 +55,11 @@ public final class Ext {
     private static View toolbar;
     private static View editPanel;
     private static View phrasePanel;
+    private static SketchPanel sketchPanel;
+    private static SketchEditor sketchEditor;
+    private static long sketchSession;
+    private static boolean sketchSaving;
+    private static final Executor sketchExports = Executors.newSingleThreadExecutor();
     private static TextView selectBtn;
     private static boolean selectMode;
     private static int pendingDeleteIdx = -1;
@@ -133,7 +146,8 @@ public final class Ext {
             return true;
         }
         // A panel is covering the keys: don't route anything to keys.
-        if (clipOpen() || isVisible(editPanel) || isVisible(phrasePanel) || isVisible(phraseEditPanel) || isVisible(emojiPanel)) return true;
+        if (clipOpen() || isVisible(editPanel) || isVisible(phrasePanel) || isVisible(phraseEditPanel)
+                || isVisible(emojiPanel) || isVisible(sketchPanel)) return true;
 
         switch (am) {
             case MotionEvent.ACTION_DOWN:
@@ -225,6 +239,7 @@ public final class Ext {
     }
 
     private static View findExtra(float rx, float ry) {
+        if (contains(sketchPanel, rx, ry)) return sketchPanel;
         if (contains(editPanel, rx, ry)) return editPanel;
         if (contains(phrasePanel, rx, ry)) return phrasePanel;
         if (contains(phraseEditPanel, rx, ry)) return phraseEditPanel;
@@ -361,6 +376,7 @@ public final class Ext {
 
     /** Called from onCreateInputView with the board root; returns the new root. */
     public static View wrap(InputMethodService s, View root) {
+        invalidateSketchEditor();
         svc = s;
         initReflection(s.getClass());
         ptrs.clear();
@@ -386,6 +402,7 @@ public final class Ext {
                     AutoScreenshots.refresh(s);
                     readPrimaryClip();
                 });
+                else if (toolbar != null && toolbar.getParent() == this) invalidateSketchEditor();
             }
         };
         outer.setOrientation(LinearLayout.VERTICAL);
@@ -423,6 +440,10 @@ public final class Ext {
         });
         clipPanel.setVisibility(View.GONE);
         stack.addView(clipPanel, new FrameLayout.LayoutParams(-1, -1));
+        sketchPanel = new SketchPanel(c, cBg, cKey, cText, toolFill(),
+                Ext::closeSketch, btn(c, "완료", 14, toolFill(), Ext::saveSketch));
+        sketchPanel.setVisibility(View.GONE);
+        stack.addView(sketchPanel, new FrameLayout.LayoutParams(-1, -1));
         final Context ec = c.getApplicationContext();
         new Thread(() -> Emoji.load(ec), "emoji-load").start();
         outer.addView(stack, new LinearLayout.LayoutParams(-1, -2));
@@ -569,17 +590,41 @@ public final class Ext {
     }
 
     private static View buildToolbar(Context c) {
-        LinearLayout bar = new LinearLayout(c);
+        LinearLayout bar = new LinearLayout(c) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                int count = 0;
+                for (int i = 0; i < getChildCount(); i++) {
+                    View child = getChildAt(i);
+                    if (child instanceof FrameLayout && child.getVisibility() != View.GONE) count++;
+                }
+                if (count > 0 && MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED) {
+                    int available = MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight();
+                    int width = tbSketch != null && tbSketch.getVisibility() != View.GONE
+                            ? Math.min(dp(38), Math.max(dp(24), (available - dp(44)) / count))
+                            : dp(38);
+                    for (int i = 0; i < getChildCount(); i++) {
+                        View child = getChildAt(i);
+                        if (child instanceof FrameLayout && child.getLayoutParams().width != width) {
+                            child.getLayoutParams().width = width;
+                            child.forceLayout();
+                        }
+                    }
+                }
+                super.onMeasure(widthSpec, heightSpec);
+            }
+        };
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setPadding(dp(6), dp(2), dp(6), 0);
         tbEdit = iconBtn(c, LineIcon.PENCIL, Ext::onToolEdit, false);
         tbClip = iconBtn(c, LineIcon.CLIPBOARD, Ext::onToolClip, false);
-        tbClip.setContentDescription("클립보드 · 길게 눌러 복사 진단");
-        tbClip.setOnLongClickListener(v -> { ClipboardCheck.show(v); return true; });
+        tbClip.setContentDescription("클립보드");
         tbMsg = iconBtn(c, LineIcon.MESSAGE, Ext::onToolMsg, false);
         bar.addView(tbEdit, tbCell());
         bar.addView(tbMsg, tbCell());
         bar.addView(tbClip, tbCell());     // 편집 · 문구 · 클립보드 [최근 복사]
+        tbSketch = iconBtn(c, LineIcon.SKETCH, Ext::onToolSketch, false);
+        tbSketch.setContentDescription("스케치");
+        bar.addView(tbSketch, tbCell());
         // flexible middle area: holds the "최근 복사" chip (left aligned, shrinks when the bar is full)
         LinearLayout mid = new LinearLayout(c);
         mid.setOrientation(LinearLayout.HORIZONTAL);
@@ -635,6 +680,7 @@ public final class Ext {
     }
 
     private static View tbEdit, tbClip, tbMsg, tbLeft, tbRight, tbUp, tbDown, tbSettings, tbMic;
+    private static View tbSketch;
     private static TextView tbChip, tbFix;
 
     // ---- 오타 제안 연결
@@ -955,8 +1001,10 @@ public final class Ext {
         if (tbSettings != null) tbSettings.setVisibility(st ? View.VISIBLE : View.GONE);
         boolean mic = opt("tb_mic");
         if (tbMic != null) tbMic.setVisibility(mic ? View.VISIBLE : View.GONE);
+        boolean sketch = opt("tb_sketch");
+        if (tbSketch != null) tbSketch.setVisibility(sketch ? View.VISIBLE : View.GONE);
         refreshClipChip();
-        toolbar.setVisibility(e || c || m || ar || ud || st || mic ? View.VISIBLE : View.GONE);
+        toolbar.setVisibility(e || c || m || ar || ud || st || mic || sketch ? View.VISIBLE : View.GONE);
         boolean nr = numRowOn();
         if (cjPanelInner != null && lastSplit != null && lastSplit != splitOn()) { rebuildKeys(); cjPanel.requestLayout(); }
         boolean qnr = qNumRowOn();
@@ -1037,11 +1085,111 @@ public final class Ext {
         updateToolbar();
     }
 
+    private static final class SketchEditor {
+        final InputMethodService owner;
+        final EditorInfo info;
+        final InputConnection connection;
+        final long session;
+
+        SketchEditor(InputMethodService owner) {
+            this.owner = owner;
+            info = owner.getCurrentInputEditorInfo();
+            connection = owner.getCurrentInputConnection();
+            session = sketchSession;
+        }
+
+        boolean isCurrent() {
+            return owner == svc && session == sketchSession && info != null && connection != null
+                    && info == owner.getCurrentInputEditorInfo()
+                    && connection == owner.getCurrentInputConnection();
+        }
+    }
+
+    private static void onToolSketch() {
+        if (sketchSaving || sketchPanel == null) return;
+        boolean was = isVisible(sketchPanel);
+        closeTools();
+        if (was) return;
+        finishComposing();
+        SketchEditor target = new SketchEditor(svc);
+        if (!target.isCurrent()) return;
+        sketchEditor = target;
+        sketchPanel.setPadding(dp(4), dp(4), dp(6), dp(4) + rootRef.getPaddingBottom() + dp(bottomExtra()));
+        sketchPanel.openAtHeight(stackRef.getHeight());
+        sketchPanel.setVisibility(View.VISIBLE);
+        updateToolbar();
+    }
+
+    private static void dismissSketch() {
+        if (sketchPanel != null && sketchPanel.getVisibility() == View.VISIBLE) {
+            sketchPanel.setVisibility(View.GONE);
+            sketchPanel.reset();
+        }
+        sketchEditor = null;
+    }
+
+    private static void closeSketch() {
+        dismissSketch();
+        updateToolbar();
+    }
+
+    private static void invalidateSketchEditor() {
+        sketchSession++;
+        if (sketchEditor != null) closeSketch();
+    }
+
+    private static void saveSketch() {
+        SketchEditor target = sketchEditor;
+        if (sketchSaving || target == null) return;
+        if (!target.isCurrent()) { closeSketch(); return; }
+        SketchPanel.Drawing drawing = sketchPanel.takeDrawing();
+        if (drawing == null) return;
+        sketchSaving = true;
+        Context context = target.owner.getApplicationContext();
+        long historyToken = MixedClips.beginSketch(context);
+        sketchExports.execute(() -> {
+            Bitmap bitmap = null;
+            Uri uri = null;
+            try {
+                bitmap = drawing.render();
+                uri = ClipImages.storeSketch(context, bitmap);
+            } catch (java.io.IOException | RuntimeException | OutOfMemoryError ex) {
+                android.util.Log.w("ThockClip", "Sketch PNG unavailable", ex);
+            } finally {
+                if (bitmap != null) bitmap.recycle();
+            }
+            Uri result = uri;
+            H.post(() -> finishSketch(context, target, historyToken, result));
+        });
+    }
+
+    private static void finishSketch(Context context, SketchEditor target, long historyToken, Uri uri) {
+        sketchSaving = false;
+        if (uri == null) {
+            if (sketchEditor == target) sketchPanel.resumeAfterFailure();
+            Toast.makeText(context, "스케치를 저장하지 못했어요", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        boolean published = false;
+        try {
+            context.getSystemService(ClipboardManager.class).setPrimaryClip(
+                    new ClipData(MixedClips.SKETCH_LABEL, new String[]{"image/png"}, new ClipData.Item(uri)));
+            published = true;
+        } catch (RuntimeException ex) {
+            android.util.Log.w("ThockClip", "Sketch clipboard unavailable", ex);
+            Toast.makeText(context, "스케치를 클립보드에 복사하지 못했어요", Toast.LENGTH_SHORT).show();
+        }
+        MixedClips.finishSketch(context, uri, published, historyToken);
+        if (published && target.isCurrent()) ClipImages.paste(context, uri, target.info, target.connection);
+        if (sketchEditor == target) closeSketch();
+    }
+
     /** Selected tool = orange icon on a soft orange chip. */
     private static void updateToolbar() {
         markTool(tbEdit, editOpen());
         markTool(tbClip, clipOpen());
         markTool(tbMsg, msgOpen());
+        markTool(tbSketch, isVisible(sketchPanel));
     }
 
     private static void markTool(View b, boolean on) {
@@ -1087,6 +1235,7 @@ public final class Ext {
     }
 
     private static void hidePanels() {
+        dismissSketch();
         if (clipPanel != null) clipPanel.setVisibility(View.GONE);
         if (editPanel != null) editPanel.setVisibility(View.GONE);
         if (phrasePanel != null) phrasePanel.setVisibility(View.GONE);
@@ -1846,6 +1995,7 @@ public final class Ext {
     public static void onRender(InputMethodService s) {
         try {
             if (s == svc) {
+                if (sketchEditor != null && !sketchEditor.isCurrent()) invalidateSketchEditor();
                 applyLayoutOptions();
                 updateCj();
                 trainSync();
@@ -1859,6 +2009,7 @@ public final class Ext {
 
     /** Hook: start of KeyboardService.onFinishInput(). */
     public static void onFinish(InputMethodService s) {
+        if (s == svc) invalidateSketchEditor();
         if (clipPanel != null) clipPanel.setVisibility(View.GONE);
         try { if (emojiSearch) exitEmojiSearch(false); if (emojiPanel != null) emojiPanel.setVisibility(View.GONE); } catch (Throwable ignored) {}
         try { Typo.reset(); Spell.reset(spellHost); Typo.flush(s); Calib.settle(s, true); } catch (Throwable ignored) {}

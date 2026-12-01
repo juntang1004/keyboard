@@ -805,6 +805,7 @@ public final class Ext {
     };
 
     private static void watchClipboard() {
+        AutoScreenshots.refresh(svc);
         if (clipMgr != null && clipListener != null) clipMgr.removePrimaryClipChangedListener(clipListener);
         clipMgr = (android.content.ClipboardManager) svc.getSystemService(Context.CLIPBOARD_SERVICE);
         clipListener = () -> H.post(Ext::readPrimaryClip);
@@ -1020,9 +1021,9 @@ public final class Ext {
         closeTools();
         if (!was && clipPanel != null) {
             finishComposing();
-            int height = rootRef.getHeight() > 0 ? rootRef.getHeight() : dp(270);
+            int height = Math.max(stackRef.getHeight(), rootRef.getHeight());
             ViewGroup.LayoutParams lp = clipPanel.getLayoutParams();
-            lp.height = height;
+            lp.height = height > 0 ? height : ViewGroup.LayoutParams.MATCH_PARENT;
             clipPanel.setLayoutParams(lp);
             clipPanel.setPadding(dp(4), 0, dp(4), rootRef.getPaddingBottom() + dp(bottomExtra()));
             clipPanel.open();

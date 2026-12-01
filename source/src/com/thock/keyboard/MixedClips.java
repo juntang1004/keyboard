@@ -129,23 +129,29 @@ final class MixedClips {
     static synchronized void captureScreenshot(Context context, Uri source, long timestamp) {
         Context c = context.getApplicationContext();
         long token = epoch;
-        copies.execute(() -> importImage(c, source, timestamp, token, false));
+        copies.execute(() -> importImage(c, source, timestamp, token, false, () -> true));
     }
 
     /** Called on the folder scanner's worker; success means the private copy is indexed. */
     static boolean importScreenshot(Context context, Uri source, long timestamp) {
-        long token;
-        synchronized (MixedClips.class) { token = epoch; }
-        return importImage(context.getApplicationContext(), source, timestamp, token, true);
+        return importScreenshot(context, source, timestamp, () -> true);
     }
 
-    private static boolean importImage(Context c, Uri source, long time, long token, boolean folder) {
+    static boolean importScreenshot(Context context, Uri source, long timestamp,
+                                    java.util.function.BooleanSupplier current) {
+        long token;
+        synchronized (MixedClips.class) { token = epoch; }
+        return importImage(context.getApplicationContext(), source, timestamp, token, true, current);
+    }
+
+    private static boolean importImage(Context c, Uri source, long time, long token, boolean folder,
+                                       java.util.function.BooleanSupplier current) {
         if (!new Prefs(c).getClipboard()) return false;
         try {
             Uri uri = ClipImages.importImage(c, source);
             if (uri == null) return false;
             synchronized (MixedClips.class) {
-                if (token == epoch && new Prefs(c).getClipboard()) {
+                if (token == epoch && current.getAsBoolean() && new Prefs(c).getClipboard()) {
                     remember(c, new Item(uri.toString(), true, time, folder));
                     return true;
                 }

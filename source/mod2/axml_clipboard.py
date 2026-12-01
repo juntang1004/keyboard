@@ -33,10 +33,12 @@ def patch(src, dest):
         if isinstance(value, str):
             raw = typed = index(value)
             kind = 3
-        else:
+        elif isinstance(value, bool):
             raw = none
             kind = 0x12
             typed = none if value else 0
+        else:
+            raw, kind, typed = none, 0x10, value
         return struct.pack('<IIIHBBI', ns, idx, raw, 8, 0, kind, typed)
 
     def element(tag, attrs):
@@ -54,7 +56,21 @@ def patch(src, dest):
         attr('authorities', 0x01010018, 'com.thock.keyboard.clipimages'),
         attr('grantUriPermissions', 0x0101001b, True)])
     picker = element('activity', common('ScreenshotFolder'))
-    chunks[end_app:end_app] = [provider, picker]
+    permission_activity = element('activity', common('AutoScreenshots$PermissionActivity'))
+    job = element('service', [
+        attr('name', 0x01010003, 'com.thock.keyboard.AutoScreenshots'),
+        attr('permission', 0x01010006, 'android.permission.BIND_JOB_SERVICE'),
+        attr('exported', 0x01010010, True)])
+    chunks[end_app:end_app] = [provider, picker, permission_activity, job]
+    start_app = next(i for i, ch in enumerate(chunks)
+                     if u16(ch, 0) == 0x102 and strings[u32(ch, 20)] == 'application')
+    permissions = []
+    for permission in ('READ_MEDIA_IMAGES', 'READ_MEDIA_VISUAL_USER_SELECTED', 'READ_EXTERNAL_STORAGE'):
+        attrs = [attr('name', 0x01010003, 'android.permission.' + permission)]
+        if permission == 'READ_EXTERNAL_STORAGE':
+            attrs.append(attr('maxSdkVersion', 0x01010271, 32))
+        permissions.append(element('uses-permission', attrs))
+    chunks[start_app:start_app] = permissions
     chunks[0] = build_pool(strings, flags & ~1, utf8)
     chunks[res_map] = struct.pack('<HHI', 0x180, 8, 8 + 4 * len(resources)) + struct.pack('<' + 'I' * len(resources), *resources)
     body = b''.join(chunks)

@@ -1,0 +1,16 @@
+{
+  "status": "proposed exact values; purple direction approved",
+  "primary": "#7B5CFF",
+  "primaryStrong": "#4B3CC8",
+  "onPrimary": "#FFFFFF",
+  "lavender": "#E9E4FF",
+  "backgroundLight": "#F7F5FF",
+  "surfaceLight": "#FFFFFF",
+  "textLight": "#211B32",
+  "mutedLight": "#625D70",
+  "backgroundDark": "#1F1B2E",
+  "surfaceDark": "#2B263D",
+  "textDark": "#F5F2FF",
+  "mutedDark": "#C0B8D1",
+  "accentYellow": "#FFD86B"
+}

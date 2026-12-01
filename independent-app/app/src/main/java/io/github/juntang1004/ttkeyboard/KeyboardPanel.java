@@ -45,7 +45,7 @@ final class KeyboardPanel extends LinearLayout {
     private EditorPolicy.Page sourceTextPage = EditorPolicy.Page.KOREAN;
     private EditorPolicy.Page currentPage;
     private boolean asciiOnly;
-    private boolean secondSymbols;
+    private boolean numericPin;
     private boolean numberRow;
     private boolean compact;
     private float height;
@@ -67,25 +67,28 @@ final class KeyboardPanel extends LinearLayout {
     }
 
     void setFieldPolicy(EditorPolicy.Page basePage, boolean asciiOnly) {
-        if (this.basePage != basePage || this.asciiOnly != asciiOnly) {
+        setFieldPolicy(basePage, asciiOnly, false);
+    }
+
+    void setFieldPolicy(EditorPolicy.Page basePage, boolean asciiOnly, boolean numericPin) {
+        if (this.basePage != basePage || this.asciiOnly != asciiOnly || this.numericPin != numericPin) {
             cancelKeyRepeats();
-            secondSymbols = false;
         }
         this.basePage = basePage;
         this.asciiOnly = asciiOnly;
+        this.numericPin = numericPin;
     }
 
     void setSourceTextPage(EditorPolicy.Page page) {
         if (isAlphabet(page)) sourceTextPage = page;
     }
 
-    void show(EditorPolicy.Page page, boolean shifted, boolean capsLocked, String actionLabel) {
+    void show(EditorPolicy.Page page, boolean shifted, boolean capsLocked, String actionLabel, boolean secondSymbols) {
         Context context = getContext();
         Configuration config = getResources().getConfiguration();
-        if (asciiOnly && EditorPolicy.isNumericPage(basePage)) page = basePage;
+        if (numericPin || (asciiOnly && EditorPolicy.isNumericPage(basePage))) page = basePage;
         else if (asciiOnly && (page == EditorPolicy.Page.KOREAN || page == EditorPolicy.Page.EMOJI))
             page = EditorPolicy.Page.ENGLISH;
-        if (page != EditorPolicy.Page.SYMBOLS && page != EditorPolicy.Page.EMOJI) secondSymbols = false;
         setSourceTextPage(page);
         currentPage = page;
         enterLabel = TextUtils.isEmpty(actionLabel) ? "엔터" : actionLabel;
@@ -96,7 +99,7 @@ final class KeyboardPanel extends LinearLayout {
         String next = page + "|" + shifted + "|" + capsLocked + "|" + enterLabel + "|" + secondSymbols + "|" + dark + "|"
                 + highContrast + "|" + percent + "|" + numberRow + "|" + config.screenHeightDp + "|"
                 + config.screenWidthDp + "|" + config.fontScale + "|" + config.orientation + "|" + basePage + "|" + asciiOnly
-                + "|" + sourceTextPage;
+                + "|" + numericPin + "|" + sourceTextPage;
         if (next.equals(signature)) return;
         signature = next;
         cancelKeyRepeats();
@@ -112,8 +115,9 @@ final class KeyboardPanel extends LinearLayout {
         setPadding(0, 0, 0, dp(compact ? 2 : 5));
         toolbar(barHeight);
         if (numberRow) letters(row(), "1234567890", true);
-        if (isAlphabet(page)) alphabet(page, shifted, capsLocked);
-        else if (page == EditorPolicy.Page.SYMBOLS) symbols();
+        if (numericPin) pinKeypad();
+        else if (isAlphabet(page)) alphabet(page, shifted, capsLocked);
+        else if (page == EditorPolicy.Page.SYMBOLS) symbols(secondSymbols);
         else if (page == EditorPolicy.Page.EMOJI) emoji();
         else keypad(page);
         if (!EditorPolicy.isNumericPage(page)) bottomRow();
@@ -192,7 +196,7 @@ final class KeyboardPanel extends LinearLayout {
         deleteKey(last);
     }
 
-    private void symbols() {
+    private void symbols(boolean secondSymbols) {
         String[] page = (asciiOnly ? ASCII_SYMBOLS : SYMBOLS)[secondSymbols ? 1 : 0];
         firstRow(page[0]);
         letters(row(), page[1], false);
@@ -291,6 +295,16 @@ final class KeyboardPanel extends LinearLayout {
         }
     }
 
+    private void pinKeypad() {
+        letters(row(), "123", false);
+        letters(row(), "456", false);
+        letters(row(), "789", false);
+        LinearLayout last = row();
+        iconKey(last, R.drawable.ic_key_delete, "@backspace", "지우기", 1, function, ink);
+        literal(last, "0", 1, false);
+        enter(last, 1);
+    }
+
     private void letters(LinearLayout r, String sequence, boolean numericRow) {
         for (char c : sequence.toCharArray()) literal(r, String.valueOf(c), 1, numericRow);
     }
@@ -371,13 +385,20 @@ final class KeyboardPanel extends LinearLayout {
     }
 
     private void activate(View button, String key) {
+        // An accessibility click from the old panel can arrive after the editor has changed.
+        if (numericPin && !pinKeyAllowed(key)) return;
         KeyFeedback.play(button, key);
-        if ("@more".equals(key)) {
-            secondSymbols = !secondSymbols;
-            show(currentPage, false, false, enterLabel);
-        } else {
-            listener.onKey(key);
-            if ("@shift".equals(key)) announceForAccessibility(shiftDescription);
+        listener.onKey(key);
+        if ("@shift".equals(key)) announceForAccessibility(shiftDescription);
+    }
+
+    private static boolean pinKeyAllowed(String key) {
+        if (key.length() == 1) return key.charAt(0) >= '0' && key.charAt(0) <= '9';
+        switch (key) {
+            case "@backspace": case "@enter": case "@left": case "@right": case "@ime": case "@settings":
+                return true;
+            default:
+                return false;
         }
     }
 

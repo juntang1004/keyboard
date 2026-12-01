@@ -44,10 +44,17 @@ public class KeyboardFieldLayoutTest {
     private final List<String> requests = new ArrayList<>();
     private ActivityController<Activity> activity;
     private KeyboardPanel panel;
+    private boolean secondSymbols;
 
     @Before public void attachPanel() {
         activity = Robolectric.buildActivity(Activity.class).setup();
-        panel = new KeyboardPanel(activity.get(), requests::add);
+        panel = new KeyboardPanel(activity.get(), key -> {
+            requests.add(key);
+            if ("@more".equals(key)) {
+                secondSymbols = !secondSymbols;
+                panel.show(EditorPolicy.Page.SYMBOLS, false, false, "완료", secondSymbols);
+            }
+        });
         activity.get().setContentView(panel);
     }
 
@@ -81,22 +88,45 @@ public class KeyboardFieldLayoutTest {
         }
     }
 
-    @Test public void pinHasNoAlphabetSwitchEvenIfThePreviousPanelWasNotRestricted() {
-        panel.setFieldPolicy(EditorPolicy.Page.NUMBER, false);
+    @Test public void pinOnlyOffersDigitsAndEditingWhileOrdinaryNumericFieldsKeepPunctuation() {
+        panel.setFieldPolicy(EditorPolicy.Page.NUMBER, false, false);
         show(EditorPolicy.Page.NUMBER);
         assertNotNull(find(panel, "문자 자판으로"));
-
-        panel.setFieldPolicy(EditorPolicy.Page.NUMBER, true);
+        for (String symbol : Arrays.asList("+", "-", ".", ",", "공백")) press(symbol);
+        assertEquals(Arrays.asList("+", "-", ".", ",", "@space"), requests);
+        panel.setFieldPolicy(EditorPolicy.Page.NUMBER, true, false);
         show(EditorPolicy.Page.NUMBER);
-        assertNull(find(panel, "문자 자판으로"));
+        View oldSpace = find(panel, "공백");
+        assertNotNull(oldSpace);
+        assertNotNull(find(panel, "."));
+
+        requests.clear();
+        panel.setFieldPolicy(EditorPolicy.Page.NUMBER, true, true);
+        show(EditorPolicy.Page.NUMBER);
+        for (String missing : Arrays.asList("+", "-", ".", ",", "공백", "문자 자판으로")) {
+            assertNull(missing, find(panel, missing));
+        }
+        oldSpace.performClick();
+        assertTrue("old space control must not dispatch to the PIN field", requests.isEmpty());
         show(EditorPolicy.Page.ENGLISH);
         assertNull(find(panel, "q"));
         assertNull(find(panel, "문자 자판으로"));
         assertNull(find(panel, "이모지 자판"));
         show(EditorPolicy.Page.EMOJI);
         assertNull(find(panel, "😀"));
-        press("1");
-        assertEquals(Collections.singletonList("1"), requests);
+        for (int i = 0; i < 10; i++) press(String.valueOf(i));
+        press("지우기");
+        press("엔터, 완료");
+        assertEquals(Arrays.asList("0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "@backspace", "@enter"),
+                requests);
+        panel.setFieldPolicy(EditorPolicy.Page.NUMBER, false, true);
+        show(EditorPolicy.Page.NUMBER);
+        assertNull(find(panel, "공백"));
+        assertNull(find(panel, "."));
+        panel.setFieldPolicy(EditorPolicy.Page.NUMBER, false, false);
+        show(EditorPolicy.Page.NUMBER);
+        assertNotNull(find(panel, "공백"));
+        assertNotNull(find(panel, "."));
     }
 
     @Test public void forcedAsciiProvidesAtSignAndOnlyAsciiLiteralsOnBothSymbolPages() {
@@ -317,7 +347,8 @@ public class KeyboardFieldLayoutTest {
     }
 
     private void showAt(EditorPolicy.Page page, int width, int height) {
-        panel.show(page, false, false, "완료");
+        secondSymbols = false;
+        panel.show(page, false, false, "완료", secondSymbols);
         measure(width, height);
     }
 
@@ -350,7 +381,8 @@ public class KeyboardFieldLayoutTest {
     }
 
     private void show(EditorPolicy.Page page) {
-        panel.show(page, false, false, "완료");
+        secondSymbols = false;
+        panel.show(page, false, false, "완료", secondSymbols);
         View content = activity.get().findViewById(android.R.id.content);
         content.measure(View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(740, View.MeasureSpec.EXACTLY));

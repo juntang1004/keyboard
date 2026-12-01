@@ -403,6 +403,23 @@ public class EditorAdapterTest {
     }
 
     @Test
+    public void symbolNumberSurvivesAnEditorRestartAndResetsForANewField() {
+        assertFalse(adapter.onKey("@more"));
+        keys("@symbols", "@more", "@emoji");
+        adapter.startInput(TEXT, 0, 0, false, 0, 0, true);
+        keys("@emoji");
+        assertEquals(Page.SYMBOLS, adapter.page());
+        assertTrue(adapter.secondSymbols());
+        keys("@symbols", "@symbols");
+        assertFalse(adapter.secondSymbols());
+        keys("@more");
+        assertTrue(adapter.secondSymbols());
+        adapter.startInput(TEXT, 0, 0, false, 0, 0, false);
+        keys("@symbols");
+        assertFalse(adapter.secondSymbols());
+    }
+
+    @Test
     public void emojiClosesCompositionAndReturnsToItsOrigin() {
         typeEach("ㄱㅏ");
         keys("@symbols", "@emoji", "👩‍💻", "@emoji");

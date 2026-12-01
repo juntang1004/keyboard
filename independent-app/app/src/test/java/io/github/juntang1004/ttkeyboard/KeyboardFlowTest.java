@@ -165,6 +165,42 @@ public class KeyboardFlowTest {
         activity.pause().stop().destroy();
     }
 
+    @Test public void symbolSubpageSurvivesViewRecreationAndRestartsOnlyForTheSameField() {
+        ServiceController<KeyboardService> controller = Robolectric.buildService(KeyboardService.class).create();
+        KeyboardService service = controller.get();
+        EditorInfo info = new EditorInfo();
+        info.inputType = InputType.TYPE_CLASS_TEXT;
+        try {
+            service.onStartInput(info, false);
+            KeyboardPanel first = (KeyboardPanel) service.onCreateInputView();
+            press(first, "숫자와 기호");
+            press(first, "기호 페이지 전환");
+            assertNotNull(findKey(first, "€"));
+            press(first, "이모지 자판");
+            service.onStartInput(info, true);
+            KeyboardPanel replacement = (KeyboardPanel) service.onCreateInputView();
+            assertNotSame(first, replacement);
+            assertNotNull(findKey(replacement, "😀"));
+            press(replacement, "이모지 닫기");
+            assertNotNull(findKey(replacement, "€"));
+            press(replacement, "문자 자판으로");
+            press(replacement, "숫자와 기호");
+            assertNotNull(findKey(replacement, "×"));
+            assertNull(findKey(replacement, "€"));
+            press(replacement, "기호 페이지 전환");
+            EditorInfo nextField = new EditorInfo();
+            nextField.inputType = InputType.TYPE_CLASS_TEXT;
+            service.onStartInput(nextField, false);
+            KeyboardPanel fresh = (KeyboardPanel) service.onCreateInputView();
+            assertNotNull(findKey(fresh, "ㅂ"));
+            press(fresh, "숫자와 기호");
+            assertNotNull(findKey(fresh, "×"));
+            assertNull(findKey(fresh, "€"));
+        } finally {
+            controller.destroy();
+        }
+    }
+
     @Test @LooperMode(LooperMode.Mode.PAUSED)
     public void shiftAndEnterKeysExposeTheirCurrentStateAndEditorAction() {
         ActivityController<Activity> host = Robolectric.buildActivity(Activity.class).setup();
@@ -222,7 +258,7 @@ public class KeyboardFlowTest {
             deletions.incrementAndGet();
         });
         activity.get().setContentView(panel);
-        panel.show(EditorPolicy.Page.KOREAN, false, false, "↵");
+        panel.show(EditorPolicy.Page.KOREAN, false, false, "↵", false);
         measureExactly(activity.get().findViewById(android.R.id.content), 360, 740);
         View delete = findKey(panel, "지우기");
         assertNotNull(delete);
@@ -273,15 +309,15 @@ public class KeyboardFlowTest {
         KeyboardOptions.setHeightPercent(settings, 150);
         KeyboardOptions.setNumberRow(settings, true);
         KeyboardPanel panel = new KeyboardPanel(settings, key -> {});
-        panel.show(EditorPolicy.Page.KOREAN, false, false, "완료");
+        panel.show(EditorPolicy.Page.KOREAN, false, false, "완료", false);
         measurePanel(panel, 640, 320);
         assertNotNull(findKey(panel, "1"));
         assertTrue(panel.getHeight() < 320 * 0.65);
         assertKeyBounds(panel);
-        panel.show(EditorPolicy.Page.SYMBOLS, false, false, "완료");
+        panel.show(EditorPolicy.Page.SYMBOLS, false, false, "완료", false);
         measurePanel(panel, 320, 320);
         assertKeyBounds(panel);
-        press(panel, "기호 페이지 전환");
+        panel.show(EditorPolicy.Page.SYMBOLS, false, false, "완료", true);
         assertNotNull(findKey(panel, "€"));
     }
 
@@ -291,7 +327,7 @@ public class KeyboardFlowTest {
         KeyboardPanel panel = new KeyboardPanel(settings, key -> {});
         for (String theme : new String[]{KeyboardOptions.LIGHT, KeyboardOptions.DARK, KeyboardOptions.CONTRAST}) {
             KeyboardOptions.setTheme(settings, theme);
-            panel.show(EditorPolicy.Page.KOREAN, false, false, "↵");
+            panel.show(EditorPolicy.Page.KOREAN, false, false, "↵", false);
             measurePanel(panel, 360, 740);
             TextView key = (TextView) findKey(panel, "ㅂ");
             assertNotNull(key);
@@ -337,28 +373,28 @@ public class KeyboardFlowTest {
         SettingsActivity settings = Robolectric.buildActivity(SettingsActivity.class).setup().get();
         KeyboardOptions.setNumberRow(settings, true);
         KeyboardPanel panel = new KeyboardPanel(settings, key -> {});
-        panel.show(EditorPolicy.Page.KOREAN, false, false, "↵");
+        panel.show(EditorPolicy.Page.KOREAN, false, false, "↵", false);
         measurePanel(panel, 1080, 2153);
         writePng(dir, "keyboard-light.png", panel);
-        panel.show(EditorPolicy.Page.ENGLISH, false, false, "↵");
+        panel.show(EditorPolicy.Page.ENGLISH, false, false, "↵", false);
         measurePanel(panel, 1080, 2153);
         writePng(dir, "keyboard-english.png", panel);
-        panel.show(EditorPolicy.Page.KOREAN, false, false, "↵");
-        panel.show(EditorPolicy.Page.SYMBOLS, false, false, "↵");
+        panel.show(EditorPolicy.Page.KOREAN, false, false, "↵", false);
+        panel.show(EditorPolicy.Page.SYMBOLS, false, false, "↵", false);
         measurePanel(panel, 1080, 2153);
         writePng(dir, "keyboard-symbols-1.png", panel);
-        press(panel, "기호 페이지 전환");
+        panel.show(EditorPolicy.Page.SYMBOLS, false, false, "↵", true);
         measurePanel(panel, 1080, 2153);
         writePng(dir, "keyboard-symbols-2.png", panel);
-        panel.show(EditorPolicy.Page.EMOJI, false, false, "↵");
+        panel.show(EditorPolicy.Page.EMOJI, false, false, "↵", false);
         measurePanel(panel, 1080, 2153);
         writePng(dir, "keyboard-emoji.png", panel);
         KeyboardOptions.setTheme(settings, KeyboardOptions.DARK);
-        panel.show(EditorPolicy.Page.KOREAN, false, false, "↵");
+        panel.show(EditorPolicy.Page.KOREAN, false, false, "↵", false);
         measurePanel(panel, 1080, 2153);
         writePng(dir, "keyboard-dark.png", panel);
         KeyboardOptions.setTheme(settings, KeyboardOptions.CONTRAST);
-        panel.show(EditorPolicy.Page.KOREAN, false, false, "↵");
+        panel.show(EditorPolicy.Page.KOREAN, false, false, "↵", false);
         measurePanel(panel, 1080, 2153);
         writePng(dir, "keyboard-contrast.png", panel);
     }
@@ -369,7 +405,7 @@ public class KeyboardFlowTest {
         SettingsActivity settings = Robolectric.buildActivity(SettingsActivity.class).setup().get();
         KeyboardOptions.setNumberRow(settings, true);
         KeyboardPanel panel = new KeyboardPanel(settings, key -> {});
-        panel.show(EditorPolicy.Page.KOREAN, false, false, "↵");
+        panel.show(EditorPolicy.Page.KOREAN, false, false, "↵", false);
         measurePanel(panel, 640, 320);
         writePng(dir, "keyboard-landscape.png", panel);
     }

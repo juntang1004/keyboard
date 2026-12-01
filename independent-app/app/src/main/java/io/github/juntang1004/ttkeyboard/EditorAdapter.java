@@ -48,6 +48,7 @@ final class EditorAdapter {
     private Page returnPage = Page.KOREAN;
     private Page emojiReturnPage = Page.KOREAN;
     private Page textPage = Page.KOREAN;
+    private boolean secondSymbols;
     private boolean shifted;
     private boolean capsLock;
     private long lastShift = Long.MIN_VALUE / 2;
@@ -72,6 +73,9 @@ final class EditorAdapter {
     Page page() { return page; }
     Page basePage() { return basePage; }
     Page textPage() { return textPage; }
+    boolean secondSymbols() { return secondSymbols; }
+    boolean asciiOnly() { return asciiOnly; }
+    boolean numericPin() { return numericPin; }
     boolean limitKeyboard() { return asciiOnly || numericPin; }
     boolean shifted() { return shifted || capsLock; }
     boolean capsLocked() { return capsLock; }
@@ -97,6 +101,7 @@ final class EditorAdapter {
         if (keep) return;
         basePage = initial;
         page = initial;
+        secondSymbols = false;
         returnPage = initial;
         emojiReturnPage = initial;
         if (EditorPolicy.isTextPage(initial)) textPage = initial;
@@ -199,6 +204,10 @@ final class EditorAdapter {
                 setPage(basePage);
                 return true;
             case "@symbols": return symbols();
+            case "@more":
+                if (page != Page.SYMBOLS) return false;
+                secondSymbols = !secondSymbols;
+                return true;
             case "@emoji":
                 if (limitKeyboard()) return false;
                 flush();
@@ -209,7 +218,7 @@ final class EditorAdapter {
                     setPage(Page.EMOJI);
                 }
                 return true;
-            default: return false; // @settings, @ime and @more are handled by the service or panel.
+            default: return false; // The service handles @settings and @ime.
         }
     }
 
@@ -408,6 +417,7 @@ final class EditorAdapter {
         if (page == Page.SYMBOLS) {
             setPage(returnPage);
         } else {
+            secondSymbols = false;
             if (page != Page.EMOJI) returnPage = page;
             else if (emojiReturnPage != Page.SYMBOLS) returnPage = emojiReturnPage;
             setPage(Page.SYMBOLS);
@@ -417,6 +427,7 @@ final class EditorAdapter {
 
     private void setPage(Page next) {
         page = next;
+        if (next != Page.SYMBOLS && next != Page.EMOJI) secondSymbols = false;
         if (EditorPolicy.isTextPage(next)) textPage = next;
         shifted = false;
         capsLock = false;

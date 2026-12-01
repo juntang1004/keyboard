@@ -52,8 +52,10 @@ final class CorrectionMarks {
         Mark mark = new Mark(text.toString(), alternative, spellingRules);
         String id = UUID.randomUUID().toString();
         SpannableString styled = new SpannableString(text);
-        int flags = SuggestionSpan.FLAG_EASY_CORRECT;
-        if (spellingRules != null) flags |= SuggestionSpan.FLAG_MISSPELLED;
+        int flags = spellingRules == null ? SuggestionSpan.FLAG_EASY_CORRECT : SuggestionSpan.FLAG_MISSPELLED;
+        // Android 8–11 only paint a misspelling when EASY_CORRECT is also present.
+        if (spellingRules != null && android.os.Build.VERSION.SDK_INT < 31)
+            flags |= SuggestionSpan.FLAG_EASY_CORRECT;
         styled.setSpan(new SuggestionSpan(c, new String[]{alternative}, flags),
                 0, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         styled.setSpan(new Annotation(KEY, id), 0, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -119,25 +121,38 @@ final class CorrectionMarks {
         }
     }
 
-    /** Replace only an exact, verified selection. An editor may ignore setSelection. */
+    /** Edit around a caret without putting the editor into word-selection mode. */
     private static boolean replace(InputConnection ic, int start, int end, String expected,
                                    CharSequence replacement, int cursor) {
         ic.beginBatchEdit();
         try {
-            if (!ic.setSelection(start, end)) return false;
-            CharSequence selected = ic.getSelectedText(0);
-            if (selected == null) {
-                ExtractedText e = snapshot(ic);
-                if (e != null && e.text != null && e.partialStartOffset <= 0 &&
-                        e.selectionStart >= 0 && e.selectionEnd <= e.text.length() &&
-                        e.selectionStart + e.startOffset == start && e.selectionEnd + e.startOffset == end)
-                    selected = e.text.subSequence(e.selectionStart, e.selectionEnd);
+            ExtractedText e = snapshot(ic);
+            if (e == null || e.text == null || e.partialStartOffset > 0) return false;
+            int from = start - e.startOffset, to = end - e.startOffset;
+            if (from < 0 || to > e.text.length() || from >= to ||
+                    !expected.contentEquals(e.text.subSequence(from, to)) ||
+                    cursor != e.startOffset + e.selectionEnd || cursor < start || cursor > end) return false;
+            if (e.selectionStart != e.selectionEnd) {
+                if (e.selectionStart < from || e.selectionStart > to) return false;
+                if (Math.min(e.selectionStart, e.selectionEnd) == from &&
+                        Math.max(e.selectionStart, e.selectionEnd) == to)
+                    return ic.commitText(replacement, 1);
+                if (!ic.setSelection(cursor, cursor)) return false;
+                ExtractedText caret = snapshot(ic);
+                if (caret == null || caret.selectionStart != caret.selectionEnd ||
+                        caret.startOffset + caret.selectionEnd != cursor) return false;
             }
-            if (selected == null || !expected.contentEquals(selected)) {
-                ic.setSelection(cursor, cursor);
-                return false;
-            }
-            return ic.commitText(replacement, 1);
+            CharSequence original = e.text.subSequence(from, to);
+            if (!ic.deleteSurroundingText(cursor - start, end - cursor)) return false;
+            // Some editors acknowledge unsupported edits. Do not append a second copy.
+            ExtractedText after = snapshot(ic);
+            if (after != null && after.text != null && after.startOffset == e.startOffset &&
+                    after.selectionStart == e.selectionStart && after.selectionEnd == e.selectionEnd &&
+                    e.text.toString().contentEquals(after.text)) return false;
+            if (ic.commitText(replacement, 1)) return true;
+            if (after != null && after.selectionStart == after.selectionEnd &&
+                    after.startOffset + after.selectionEnd == start) ic.commitText(original, 1);
+            return false;
         } finally {
             ic.endBatchEdit();
         }

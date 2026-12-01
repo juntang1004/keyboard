@@ -54,7 +54,7 @@ public final class Typo {
     static final Map<String, String> rules = new HashMap<>();
     static final Set<String> block = new HashSet<>();
     /** 지우고 다시 친 것에서 모은 오타 쌍: "오타	원래 말" → 횟수 (설정 › 자동 학습한 오타) */
-    static final Map<String, Integer> learned = new HashMap<>();
+    static final Map<String, Long> learned = new HashMap<>();
     /** 앞으로 무시: 같은 오타 쌍이 다시 모여도 목록에 올리지 않음 */
     static final Set<String> ignored = new HashSet<>();
     /** 자동 교정 규칙마다 등록 뒤 실제로 고친 횟수 (바로 되돌린 것도 셈) */
@@ -80,7 +80,7 @@ public final class Typo {
             if (s != null) { JSONObject o = new JSONObject(s); for (Iterator<String> it = o.keys(); it.hasNext(); ) { String k = it.next(); rules.put(k, o.getString(k)); } }
             // "고치지 않기로 한 말"은 자동 교정과 겹쳐서 없앰 (2026-11-23): 예전 기록은 읽지 않고, 저장할 때 비운다
             s = p.getString("typo_learned", null);
-            if (s != null) { JSONObject o = new JSONObject(s); for (Iterator<String> it = o.keys(); it.hasNext(); ) { String k = it.next(); learned.put(k, o.getInt(k)); } }
+            if (s != null) { JSONObject o = new JSONObject(s); for (Iterator<String> it = o.keys(); it.hasNext(); ) { String k = it.next(); learned.put(k, o.getLong(k)); } }
             s = p.getString("typo_rule_hits", null);
             String rs = p.getString("typo_rule_stats", null);
             if (rs != null) ruleStats.decode(rs);
@@ -108,7 +108,7 @@ public final class Typo {
             JSONArray b = new JSONArray();
             for (String s : block) b.put(s);
             JSONObject l = new JSONObject();
-            for (Map.Entry<String, Integer> e : learned.entrySet()) l.put(e.getKey(), e.getValue());
+            for (Map.Entry<String, Long> e : learned.entrySet()) l.put(e.getKey(), e.getValue());
             JSONArray ig = new JSONArray();
             for (String s : ignored) ig.put(s);
             for (java.util.Iterator<String> it = ruleStats.recs.keySet().iterator(); it.hasNext(); ) if (!rules.containsKey(it.next())) it.remove();
@@ -123,8 +123,8 @@ public final class Typo {
      * 이미 자동 교정이 고치는 것은 뺀다.
      */
     static void cleanLearned() {
-        Map<String, Integer> out = new HashMap<>();
-        for (Map.Entry<String, Integer> e : learned.entrySet()) {
+        Map<String, Long> out = new HashMap<>();
+        for (Map.Entry<String, Long> e : learned.entrySet()) {
             String k = e.getKey(); int t = k.indexOf('	');
             if (t < 0) continue;
             String ty = k.substring(0, t), ri = k.substring(t + 1);
@@ -132,8 +132,7 @@ public final class Typo {
             if (!collectable(ty, ri) || covered(ty)) continue;
             String nk = ty + "	" + ri;
             if (ignored.contains(nk)) continue;
-            Integer n = out.get(nk);
-            out.put(nk, (n == null ? 0 : n) + e.getValue());
+            out.merge(nk, e.getValue(), Long::sum);
         }
         learned.clear();
         learned.putAll(out);
@@ -146,13 +145,7 @@ public final class Typo {
         if (!collectable(typo, right) || covered(typo)) return;
         String k = typo + "	" + right;
         if (ignored.contains(k) || right.equals(rules.get(typo))) return;
-        Integer n = learned.get(k);
-        learned.put(k, n == null ? 1 : n + 1);
-        while (learned.size() > 500) {                 // 가장 적게 모인 것부터 버린다
-            String min = null;
-            for (Map.Entry<String, Integer> e : learned.entrySet()) if (min == null || e.getValue() < learned.get(min)) min = e.getKey();
-            learned.remove(min);
-        }
+        learned.merge(k, 1L, Long::sum);
         if (c != null) saveData(c);
     }
 

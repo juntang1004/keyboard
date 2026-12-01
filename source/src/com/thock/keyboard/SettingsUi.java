@@ -1498,6 +1498,10 @@ public final class SettingsUi {
         q.setText(learnQuery);
         lc.addView(q, mlp(-1, -2, 8, 8, 8, 6));
         final LinearLayout list = col();
+        LinearLayout actions = row();
+        actions.addView(ghostBtn("1번 교정 모두 지우기", RED, () -> clearLearned(list, true)), new LinearLayout.LayoutParams(0, -2, 1f));
+        actions.addView(ghostBtn("모든 목록 지우기", RED, () -> clearLearned(list, false)), new LinearLayout.LayoutParams(0, -2, 1f));
+        lc.addView(actions);
         lc.addView(list);
         onText(q, () -> { learnQuery = q.getText().toString().trim(); fillLearned(list); });
         fillLearned(list);
@@ -1544,16 +1548,27 @@ public final class SettingsUi {
         }
     }
 
+    private void clearLearned(LinearLayout list, boolean singlesOnly) {
+        String scope = singlesOnly ? "한 번만 고친 오타" : "자동 학습한 오타";
+        confirmClear(scope + "를 모두 지울까요? 등록한 자동 교정 규칙과 무시 목록은 유지됩니다.", () -> {
+            if (singlesOnly) Typo.learned.values().removeIf(count -> count == 1L);
+            else Typo.learned.clear();
+            Typo.saveData(a);
+            fillLearned(list);
+        });
+    }
+
     private void fillLearned(final LinearLayout list) {
         list.removeAllViews();
         List<String> ks = new ArrayList<>();
         for (String k : Typo.learned.keySet()) if (learnQuery.isEmpty() || k.contains(learnQuery)) ks.add(k);
         java.util.Collections.sort(ks, (x, y) -> {
-            int cx = Typo.learned.get(x), cy = Typo.learned.get(y);
-            return cx != cy ? Integer.compare(cy, cx) : x.compareTo(y);
+            long cx = Typo.learned.get(x), cy = Typo.learned.get(y);
+            return cx != cy ? Long.compare(cy, cx) : x.compareTo(y);
         });
         if (ks.isEmpty()) list.addView(tv(Typo.learned.isEmpty() ? "아직 없어요. 쿼티 한글로 치다가 지우기로 오타를 고치면 여기에 모여요." : "'" + learnQuery + "' 에 맞는 오타가 없어요.", 14, sub, false), mlp(-1, -2, 14, 10, 14, 12));
-        for (int i = 0; i < ks.size() && i < 200; i++) {
+        final int limit = 10;
+        for (int i = 0; i < ks.size() && i < limit; i++) {
             final String k = ks.get(i);
             int tab = k.indexOf('\t');
             if (tab < 0) continue;
@@ -1591,7 +1606,7 @@ public final class SettingsUi {
             r.addView(reg);
             list.addView(box);
         }
-        if (ks.size() > 200) list.addView(tv("외 " + (ks.size() - 200) + "개 · 검색으로 찾아 주세요.", 13, sub, false), mlp(-1, -2, 14, 8, 14, 10));
+        if (ks.size() > limit) list.addView(tv("상위 " + limit + "개를 표시했어요. 나머지 " + (ks.size() - limit) + "개는 " + (learnQuery.isEmpty() ? "검색으로 찾아보세요." : "검색어를 더 자세히 입력해 찾아보세요."), 13, sub, false), mlp(-1, -2, 14, 8, 14, 10));
     }
 
     // ================================================================== 맞춤법 목록

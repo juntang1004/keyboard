@@ -60,11 +60,12 @@ public class CorrectionMarksDeviceTest extends Instrumentation {
         for (SuggestionSpan span : s.getSpans(i, i + text.length(), SuggestionSpan.class)) {
             if (span.getSuggestions().length == 0 || !alternate.equals(span.getSuggestions()[0])) continue;
             require(((span.getFlags() & SuggestionSpan.FLAG_MISSPELLED) != 0) == red, "wrong mark kind");
+            require(!red || android.os.Build.VERSION.SDK_INT < 31 || (span.getFlags() & SuggestionSpan.FLAG_EASY_CORRECT) == 0, "interactive editor correction mode");
             TextPaint paint = new TextPaint();
             span.updateDrawState(paint);
             int rgb = paint.underlineColor;
             int r = android.graphics.Color.red(rgb), g = android.graphics.Color.green(rgb);
-            require(red ? r > g : r == g, "unexpected underline color " + Integer.toHexString(rgb));
+            require(rgb != 0 && (red ? r > g : r == g), "unexpected underline color " + Integer.toHexString(rgb));
             return;
         }
         throw new AssertionError("missing mark for " + text + " in " + s);
@@ -114,8 +115,23 @@ public class CorrectionMarksDeviceTest extends Instrumentation {
                 ic.commitText(" ", 1);
                 checkMark("학교", "하규", false);
                 ic.commitText("됬다 ", 1);
-                Spell.afterBoundary((Typo.Host) field("spellHost"), context, false);
+                Typo.Host spelling = (Typo.Host) field("spellHost");
+                InputConnection guarded = new android.view.inputmethod.InputConnectionWrapper(ic, false) {
+                    @Override public boolean setSelection(int start, int end) {
+                        require(start == end, "IME requested a word selection during spelling registration");
+                        return super.setSelection(start, end);
+                    }
+                };
+                Spell.afterBoundary(new Typo.Host() {
+                    public InputConnection ic() { return guarded; }
+                    public android.view.inputmethod.EditorInfo editor() { return spelling.editor(); }
+                    public void finishComposing() { spelling.finishComposing(); }
+                    public void show(String label) { spelling.show(label); }
+                }, context, false);
                 checkMark("됬다", "됐다", true);
+                ExtractedText caret = ic.getExtractedText(new ExtractedTextRequest(), 0);
+                require(caret != null && caret.selectionStart == 6 && caret.selectionEnd == 6,
+                        "spelling mark selected text or moved caret");
                 ic.commitText("다음", 1);
                 require(ic.setSelection(1, 1), "setSelection failed");
             });

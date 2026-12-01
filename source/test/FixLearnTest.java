@@ -107,7 +107,7 @@ public class FixLearnTest {
         Class<?> T = Class.forName("com.thock.keyboard.Typo");
         Method addPair = T.getDeclaredMethod("addPair", Class.forName("android.content.Context"), String.class, String.class); addPair.setAccessible(true);
         Field fl = T.getDeclaredField("learned"); fl.setAccessible(true);
-        @SuppressWarnings("unchecked") Map<String, Integer> learned = (Map<String, Integer>) fl.get(null);
+        @SuppressWarnings("unchecked") Map<String, Long> learned = (Map<String, Long>) fl.get(null);
         learned.clear();
         addPair.invoke(null, null, "ㄹ", "ㅎ"); addPair.invoke(null, null, "ㅂㅈ", "ㅈㅂ"); addPair.invoke(null, null, "욘규", "연규");
         if (!learned.keySet().toString().equals("[욘규	연규]")) { fail++; System.out.println("FAIL 자모 쌍 거르기: " + learned.keySet()); } else System.out.println("ok   자모 쌍 거르기: " + learned.keySet());
@@ -138,11 +138,19 @@ public class FixLearnTest {
         // 예전에 모인 목록 정리
         rules.clear();
         learned.clear();
-        learned.put("키	티", 1); learned.put("해보ㅓ	해봐", 2); learned.put("보ㅓ	봐", 1); learned.put("ㄹ	ㅎ", 3); learned.put("유투	유튜", 1);
+        learned.put("키	티", 1L); learned.put("해보ㅓ	해봐", 2L); learned.put("보ㅓ	봐", 1L); learned.put("ㄹ	ㅎ", 3L); learned.put("유투	유튜", 1L);
         Method clean = T.getDeclaredMethod("cleanLearned"); clean.setAccessible(true); clean.invoke(null);
         String cl = new TreeMap<>(learned).toString().replace('	', '>');
         if (!cl.equals("{보ㅓ>봐=3, 유투>유튜=1}")) { fail++; System.out.println("FAIL 정리: " + cl); } else System.out.println("ok   정리: " + cl);
 
+        learned.clear();
+        rules.clear();
+        for (int i = 0; i < 620; i++) addPair.invoke(null, null, "오타" + i, "교정" + i);
+        addPair.invoke(null, null, "오타0", "교정0");
+        if (learned.size() != 620 || learned.get("오타0\t교정0") != 2L) throw new AssertionError("lifetime counts");
+        learned.put("오타0\t교정0", (long) Integer.MAX_VALUE);
+        addPair.invoke(null, null, "오타0", "교정0");
+        if (learned.get("오타0\t교정0") != 2147483648L) throw new AssertionError("64-bit count");
         System.out.println(fail == 0 ? "OK" : "FAIL " + fail);
         if (fail > 0) System.exit(1);
     }

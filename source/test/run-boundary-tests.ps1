@@ -8,10 +8,10 @@ $output = Join-Path $env:DEVTOOLS_HOME 'work/keyboard-boundary-tests'
 New-Item -ItemType Directory -Force -Path $output | Out-Null
 $cp = "$classes;$android"
 $stubs = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'android-stubs') -Recurse -Filter '*.java' | ForEach-Object { $_.FullName })
-& (Join-Path $env:JAVA_HOME 'bin/javac.exe') -encoding UTF-8 -cp $cp -d $output $stubs (Join-Path $PSScriptRoot 'BoundaryBatchTest.java') (Join-Path $PSScriptRoot 'CorrectionBatchTest.java') (Join-Path $PSScriptRoot 'FastDeleteTest.java') (Join-Path $PSScriptRoot 'CursorDrag2DTest.java')
+& (Join-Path $env:JAVA_HOME 'bin/javac.exe') -encoding UTF-8 -cp $cp -d $output $stubs (Join-Path $PSScriptRoot 'BoundaryBatchTest.java') (Join-Path $PSScriptRoot 'CorrectionBatchTest.java') (Join-Path $PSScriptRoot 'FastDeleteTest.java') (Join-Path $PSScriptRoot 'FixLearnTest.java') (Join-Path $PSScriptRoot 'CursorDrag2DTest.java')
 if ($LASTEXITCODE -ne 0) { throw 'Test compilation failed.' }
 $testCp = "$output;$cp"
-foreach ($name in @('CorrectionBatchTest', 'FastDeleteTest', 'CursorDrag2DTest')) {
+foreach ($name in @('CorrectionBatchTest', 'FastDeleteTest', 'FixLearnTest', 'CursorDrag2DTest')) {
     & (Join-Path $env:JAVA_HOME 'bin/java.exe') '-Dfile.encoding=UTF-8' -cp $testCp $name
     if ($LASTEXITCODE -ne 0) { throw "$name failed." }
 }

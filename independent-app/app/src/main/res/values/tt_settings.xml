@@ -16,6 +16,10 @@
     <string name="tt_change">키보드 전환</string>
     <string name="tt_manage">입력기 관리</string>
     <string name="tt_input_test">입력 테스트</string>
+    <string name="tt_icon_gallery">기능 아이콘 미리보기</string>
+    <string name="tt_gear_art">설정</string>
+    <string name="tt_cursor_art">커서 제스처</string>
+    <string name="tt_spell_art">맞춤법</string>
     <string name="tt_test_hint">여기에 입력해 보세요</string>
     <string name="tt_appearance">자판 설정</string>
     <string name="tt_height">자판 높이</string>

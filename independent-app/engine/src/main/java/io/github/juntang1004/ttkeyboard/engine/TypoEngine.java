@@ -40,9 +40,10 @@ public final class TypoEngine {
         public final Source source;
         /** Full keystroke sequence with the touch edits applied (rule edits are not representable here). */
         public final String keystrokes;
+        public final List<String> matchedRules;
 
         Candidate(String original, String replacement, int start, boolean automaticEligible, double score,
-                  Source source, String keystrokes) {
+                  Source source, String keystrokes, List<String> matchedRules) {
             this.original = original;
             this.replacement = replacement;
             this.start = start;
@@ -50,6 +51,7 @@ public final class TypoEngine {
             this.score = score;
             this.source = source;
             this.keystrokes = keystrokes;
+            this.matchedRules = matchedRules;
         }
 
         @Override
@@ -191,7 +193,7 @@ public final class TypoEngine {
         if (origRuled.changed) {
             int[] s = span(origText, origRuled.text);
             out.add(new Candidate(origText.substring(s[0], s[1]), origRuled.text.substring(s[0], s[2]), offset + s[0],
-                    true, 0, Source.RULE, keystrokes));
+                    true, 0, Source.RULE, keystrokes, origRuled.matched));
         }
 
         int[] flags = flags(keystrokes, alternatives, windowStart);
@@ -292,7 +294,7 @@ public final class TypoEngine {
         boolean auto = !protectedOriginal && !partial && allKnown && v.strictDelta >= settings.autoMargin
                 && v.delta - runnerUp >= settings.ambiguityMargin;
         Source source = v.ruled.changed ? Source.TOUCH_AND_RULE : Source.TOUCH;
-        return new Candidate(original, replacement, offset + s[0], auto, v.delta, source, prefixRaw + v.raw);
+        return new Candidate(original, replacement, offset + s[0], auto, v.delta, source, prefixRaw + v.raw, v.ruled.matched);
     }
 
     /**

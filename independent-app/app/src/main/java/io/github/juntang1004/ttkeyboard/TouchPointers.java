@@ -41,11 +41,13 @@ final class TouchPointers {
         @Override public void run() {
             if (released || cancelled || order.peekFirst() != this || active.size() != 1
                     || !panel.isAttachedToWindow() || !panel.isShown() || panel.training()) return;
-            String key = cell.key;
+            Cell target = panel.holdTarget(cell, x, y);
+            String key = target.key;
             boolean repeat = "@backspace".equals(key) || "@left".equals(key) || "@right".equals(key);
-            if (!repeat && cell.digit == null) return;
+            if (!repeat && target.digit == null) return;
+            boolean first = !consumed;
             consumed = true;
-            panel.touchAction(cell.view, repeat ? key : cell.digit);
+            panel.holdAction(cell, target, x, y, repeat ? key : target.digit, first);
             if (repeat && !released && !cancelled) panel.postDelayed(this, 90);
         }
     }

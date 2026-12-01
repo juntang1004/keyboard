@@ -21,7 +21,7 @@ final class TypingOptions {
 
     /** Outcome of a rule change. Only {@link #ADDED} and {@link #UPDATED} change stored data. */
     enum Result {
-        ADDED, UPDATED, REMOVED, EMPTY, SAME, TOO_LONG, SPACE, JAMO_ONLY, CONTROL, TOO_MANY, NOT_FOUND;
+        ADDED, UPDATED, REMOVED, EMPTY, SAME, TOO_LONG, SPACE, JAMO_ONLY, CONTROL, TOO_MANY, NOT_FOUND, SAVE_FAILED;
 
         boolean ok() { return this == ADDED || this == UPDATED || this == REMOVED; }
     }
@@ -30,6 +30,7 @@ final class TypingOptions {
     private static final String RULES_FILE = "typing_rules";
     private static final String SUGGESTIONS = "suggestions";
     private static final String AUTO_CORRECT = "auto_correct";
+    private static final String PERSONAL_AUTO = "personal_rule_auto";
     private static final Object LOCK = new Object();
 
     private TypingOptions() {}
@@ -57,7 +58,18 @@ final class TypingOptions {
     }
 
     static void setAutoCorrect(Context context, boolean enabled) {
-        prefs(context).edit().putBoolean(AUTO_CORRECT, enabled).apply();
+        SharedPreferences options = prefs(context);
+        SharedPreferences.Editor edit = options.edit();
+        if (!options.contains(PERSONAL_AUTO)) edit.putBoolean(PERSONAL_AUTO, autoCorrect(context));
+        edit.putBoolean(AUTO_CORRECT, enabled).apply();
+    }
+
+    static boolean personalRulesEnabled(Context context) {
+        return prefs(context).getBoolean(PERSONAL_AUTO, autoCorrect(context));
+    }
+
+    static void setPersonalRulesEnabled(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(PERSONAL_AUTO, enabled).apply();
     }
 
     /** Snapshot copy of valid rules sorted by source text; never null, never live. */
@@ -95,14 +107,19 @@ final class TypingOptions {
         synchronized (LOCK) {
             SharedPreferences prefs = rulePrefs(context);
             if (from == null || !prefs.contains(from)) return Result.NOT_FOUND;
-            prefs.edit().remove(from).commit();
+            if (!prefs.edit().remove(from).commit()) return Result.SAVE_FAILED;
+            LearnedTypos.forgetRuleUsage(context, from);
             return Result.REMOVED;
         }
     }
 
     static void clearRules(Context context) {
         synchronized (LOCK) {
-            rulePrefs(context).edit().clear().commit();
+            SharedPreferences prefs = rulePrefs(context);
+            Map<String, ?> removed = prefs.getAll();
+            if (prefs.edit().clear().commit()) {
+                for (String from : removed.keySet()) LearnedTypos.forgetRuleUsage(context, from);
+            }
         }
     }
 
@@ -124,7 +141,10 @@ final class TypingOptions {
             SharedPreferences.Editor editor = prefs.edit();
             if (replacing && !oldFrom.equals(from)) editor.remove(oldFrom);
             editor.putString(from, to);
-            editor.commit();
+            if (!editor.commit()) return Result.SAVE_FAILED;
+            if (replacing && !oldFrom.equals(from)) LearnedTypos.forgetRuleUsage(context, oldFrom);
+            // A source recreated after an interrupted removal starts with a clean usage history.
+            if (!exists) LearnedTypos.forgetRuleUsage(context, from);
             return replacing || exists ? Result.UPDATED : Result.ADDED;
         }
     }

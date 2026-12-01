@@ -89,6 +89,9 @@ public final class SettingsActivity extends Activity {
         addFeedback(page);
         typingSettings = new TypingSettings(this);
         typingSettings.addTo(page);
+        Button gallery = action(R.string.tt_icon_gallery, accent, surface);
+        gallery.setOnClickListener(v -> showIconGallery());
+        page.addView(gallery, full(16));
         setContentView(scroll);
         frame.requestFocus();
         Object retained = getLastNonConfigurationInstance();
@@ -159,6 +162,31 @@ public final class SettingsActivity extends Activity {
         nameParams.setMarginStart(dp(14));
         row.addView(name, nameParams);
         page.addView(row);
+    }
+
+    private void showIconGallery() {
+        LinearLayout list = column();
+        list.setPadding(dp(22), dp(8), dp(22), dp(8));
+        int[] drawings = { R.drawable.tt_art_numbers, R.drawable.tt_art_gear,
+                R.drawable.tt_art_cursor, R.drawable.tt_art_spelling };
+        int[] names = { R.string.tt_number_row, R.string.tt_gear_art,
+                R.string.tt_cursor_art, R.string.tt_spell_art };
+        for (int i = 0; i < drawings.length; i++) {
+            LinearLayout item = row();
+            item.setMinimumHeight(dp(54));
+            ImageView mark = new ImageView(this);
+            mark.setImageResource(drawings[i]);
+            mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            item.addView(mark, size(40, 40));
+            TextView title = label(names[i], 16, ink, true);
+            title.setPadding(dp(14), 0, 0, 0);
+            item.addView(title);
+            list.addView(item);
+        }
+        ScrollView viewport = new ScrollView(this);
+        viewport.addView(list);
+        new AlertDialog.Builder(this).setTitle(R.string.tt_icon_gallery).setView(viewport)
+                .setPositiveButton(android.R.string.ok, null).show();
     }
 
     private void addStatus(LinearLayout page, boolean contrast) {
@@ -365,7 +393,7 @@ public final class SettingsActivity extends Activity {
         toggle.setMinimumHeight(dp(56));
         toggle.setCompoundDrawablePadding(dp(12));
         toggle.setCompoundDrawablesRelativeWithIntrinsicBounds(getDrawable(icon), null, null, null);
-        toggle.setCompoundDrawableTintList(ColorStateList.valueOf(accent));
+        if (icon != R.drawable.ic_number_row) toggle.setCompoundDrawableTintList(ColorStateList.valueOf(accent));
         toggle.setSwitchPadding(dp(8));
         toggle.setChecked(checked);
         toggle.setOnCheckedChangeListener(listener);

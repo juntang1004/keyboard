@@ -1,5 +1,6 @@
 package io.github.juntang1004.ttkeyboard;
 
+import android.content.Context;
 import android.os.SystemClock;
 import android.view.inputmethod.InputConnection;
 import io.github.juntang1004.ttkeyboard.engine.HangulComposer;
@@ -14,6 +15,12 @@ final class CorrectionSession {
     private static final int MAX_KEYS = 64;
     private final StringBuilder keys = new StringBuilder();
     private final Map<Integer, String> neighbors = new HashMap<>();
+    private final LearnedTypos.Tracker learning = new LearnedTypos.Tracker();
+    private Context context;
+    private int awaitedDeleteCaret = -1;
+    private boolean edited, personalAuto;
+    private SpellBook.Match spelling, undoSpelling;
+    private List<String> matchedRules = Collections.emptyList();
     private Map<String, String> rules = Collections.emptyMap();
     private boolean suggestions, automatic, overflow;
     private int start = -1;
@@ -25,14 +32,27 @@ final class CorrectionSession {
     private int undoEnd = -1;
     private String confirmedNeighbor;
 
-    void configure(boolean suggestions, boolean automatic, Map<String, String> rules) {
+    void configure(Context context, boolean suggestions, boolean automatic, Map<String, String> rules) {
+        this.context = context.getApplicationContext();
+        personalAuto = TypingOptions.personalRulesEnabled(context);
         this.suggestions = suggestions;
         this.automatic = automatic;
         this.rules = rules;
         clear();
     }
 
-    String label() { return suggestions ? replacement : null; }
+    String label() {
+        if (spelling == null) return suggestions ? replacement : null;
+        if (!SpellBook.active(context)) return null;
+        for (String id : spelling.ruleIds) if (!SpellBook.enabled(context, id)) return null;
+        return replacement;
+    }
+
+    boolean expectsDeleteSelection(int start, int end) {
+        boolean expected = awaitedDeleteCaret >= 0 && start == awaitedDeleteCaret && start == end;
+        awaitedDeleteCaret = -1;
+        return expected;
+    }
 
     String takeConfirmedNeighbor() {
         String result = confirmedNeighbor;
@@ -43,6 +63,7 @@ final class CorrectionSession {
     void clear() {
         resetTrace();
         undoOriginal = undoReplacement = confirmedNeighbor = null;
+        undoSpelling = null;
     }
 
     private void resetTrace() {
@@ -53,28 +74,39 @@ final class CorrectionSession {
         start = -1;
         trailing = "";
         overflow = false;
+        edited = false;
+        spelling = null;
+        awaitedDeleteCaret = -1;
+        matchedRules = Collections.emptyList();
+        learning.reset();
     }
 
     boolean dispatch(String key, String alternative, EditorAdapter adapter, InputConnection connection) {
         if (key == null || key.isEmpty()) return false;
-        if ((!suggestions && !automatic) || !EditorPolicy.isTextPage(adapter.page())) {
+        if (!EditorPolicy.isTextPage(adapter.page())) {
             clear();
             return adapter.onKey(key);
         }
         if ("@dismiss".equals(key)) { clear(); return false; }
         if ("@accept".equals(key)) {
-            if (replacement != null && suggestions) apply(adapter, connection, true);
+            if (label() != null) apply(adapter, connection, true);
             return false;
         }
         if ("@backspace".equals(key)) {
             boolean undone = undoReplacement != null && undoEnd == adapter.caretPosition()
                     && SystemClock.uptimeMillis() - undoTime <= 15000
                     && replace(adapter, connection, undoReplacement, undoOriginal);
-            clear();
-            if (undone) return false;
-            return adapter.onKey(key);
+            if (undone) {
+                if (undoSpelling != null) SpellBook.undone(context, undoSpelling);
+                clear();
+                return false;
+            }
+            undoOriginal = undoReplacement = null;
+            undoSpelling = null;
+            return delete(adapter, connection);
         }
         undoOriginal = undoReplacement = null;
+        undoSpelling = null;
         if ("@shift".equals(key)) return adapter.onKey(key);
         boolean space = "@space".equals(key);
         boolean softSpace = space && alternative != null && keys.length() > 0 && replacement == null;
@@ -96,12 +128,14 @@ final class CorrectionSession {
             keys.append(softSpace ? " " : key);
         }
         boolean redraw = adapter.onKey(key);
-        if (!overflow) evaluate(adapter, false);
+        if (!overflow) evaluate(adapter, connection, false);
         return redraw;
     }
 
-    private void evaluate(EditorAdapter adapter, boolean boundary) {
+    private void evaluate(EditorAdapter adapter, InputConnection ic, boolean boundary) {
         original = replacement = null;
+        matchedRules = Collections.emptyList();
+        autoEligible = false;
         if (start < 0 || keys.length() == 0) return;
         Map<Integer, String> evidence = neighbors;
         boolean inferred = false;
@@ -114,7 +148,8 @@ final class CorrectionSession {
             if (!possible.isEmpty()) { evidence = possible; inferred = true; }
         }
         if (evidence.isEmpty() && rules.isEmpty()) return;
-        String raw = keys.toString();
+        String raw = edited ? ownedEditedWord(adapter, ic) : keys.toString();
+        if (edited) evidence = Collections.emptyMap();
         String typed = TypoEngine.compose(raw);
         if (start + typed.length() != adapter.caretPosition()) return;
         // Score this token as a complete word for the toolbar. Only a real boundary can auto-commit it.
@@ -123,21 +158,43 @@ final class CorrectionSession {
         for (TypoEngine.Candidate c : candidates) {
             boolean guess = inferred && c.source != TypoEngine.Source.RULE;
             if (guess && !c.automaticEligible) continue;
+            boolean auto = c.automaticEligible && !guess
+                    && (c.source == TypoEngine.Source.RULE ? personalAuto : automatic)
+                    && (c.matchedRules.isEmpty() || personalAuto);
+            if (!suggestions && !auto) continue;
             if (!scoredText.startsWith(c.original, c.start)) continue;
             String result = scoredText.substring(0, c.start) + c.replacement
                     + scoredText.substring(c.start + c.original.length());
             if (!result.endsWith(" ")) continue;
             original = typed;
             replacement = result.substring(0, result.length() - 1);
-            autoEligible = !guess && c.automaticEligible;
+            autoEligible = auto;
+            matchedRules = c.matchedRules;
             return;
         }
     }
 
     private boolean boundary(String key, String separator, EditorAdapter adapter, InputConnection ic) {
         if (!trailing.isEmpty()) resetTrace();
-        if (replacement == null && !overflow) evaluate(adapter, true);
-        boolean changed = replacement != null && automatic && autoEligible && apply(adapter, ic, false);
+        String typed = edited ? ownedEditedWord(adapter, ic) : TypoEngine.compose(keys.toString());
+        boolean ownWord = !typed.isEmpty() && !overflow && start >= 0
+                && start + typed.length() == adapter.caretPosition() && !adapter.hasSelection();
+        if (ownWord) {
+            LearnedTypos.recordCompletedWord(context);
+            SpellBook.countedWord(context);
+            if (edited && LearnedTypos.enabled(context) && suffixMatches(ic, typed)) {
+                learning.onWordEnd(context, typed);
+            }
+        }
+        if (replacement == null && !overflow) evaluate(adapter, ic, true);
+        if (replacement == null && ownWord && adapter.page() == EditorPolicy.Page.KOREAN && !separator.isEmpty()) {
+            spelling = SpellBook.suggest(context, typed);
+            if (spelling != null) {
+                original = typed;
+                replacement = spelling.replacement;
+            }
+        }
+        boolean changed = replacement != null && autoEligible && apply(adapter, ic, false);
         boolean redraw = adapter.onKey(key);
         if (changed && !separator.isEmpty()) {
             undoOriginal += separator;
@@ -146,7 +203,7 @@ final class CorrectionSession {
         } else if (changed) {
             undoOriginal = undoReplacement = null;
         }
-        if (!changed && replacement != null && suggestions && !separator.isEmpty()) {
+        if (!changed && label() != null && !separator.isEmpty()) {
             trailing = separator;
         } else resetTrace();
         return redraw;
@@ -162,10 +219,53 @@ final class CorrectionSession {
             undoReplacement = newValue;
             undoTime = SystemClock.uptimeMillis();
             undoEnd = adapter.caretPosition();
-            if (manual) confirmedNeighbor = verifiedNeighbor();
+            undoSpelling = spelling;
+            if (spelling != null) SpellBook.accepted(context, spelling);
+            if (!manual) for (String rule : matchedRules) LearnedTypos.recordAutoCorrection(context, rule);
+            if (manual && spelling == null) confirmedNeighbor = verifiedNeighbor();
         }
         resetTrace();
         return success;
+    }
+
+    private boolean delete(EditorAdapter adapter, InputConnection ic) {
+        String before = edited ? ownedEditedWord(adapter, ic) : TypoEngine.compose(keys.toString());
+        if (adapter.page() != EditorPolicy.Page.KOREAN || !LearnedTypos.enabled(context)
+                || before.isEmpty() || !trailing.isEmpty() || adapter.hasSelection() || start < 0
+                || start + before.length() != adapter.caretPosition() || !suffixMatches(ic, before)) {
+            clear();
+            return adapter.onKey("@backspace");
+        }
+        learning.onDelete(before, true);
+        edited = true;
+        boolean composing = adapter.composing();
+        boolean redraw = adapter.onKey("@backspace");
+        int newEnd = composing ? adapter.caretPosition() : start + before.length() - 1;
+        if (newEnd < start) { clear(); return redraw; }
+        if (keys.length() > 0) keys.setLength(keys.length() - 1);
+        if (!composing) awaitedDeleteCaret = newEnd;
+        neighbors.keySet().removeIf(i -> i >= keys.length());
+        original = replacement = null;
+        spelling = null;
+        autoEligible = false;
+        return redraw;
+    }
+
+    // Backspace in the live composer can leave a different syllable split from replaying its raw prefix.
+    // Only inspect the short word whose start was anchored by this IME, after a user initiated an edit.
+    private String ownedEditedWord(EditorAdapter adapter, InputConnection ic) {
+        int len = adapter.caretPosition() - start;
+        if (start < 0 || len <= 0 || len > MAX_KEYS || ic == null || adapter.hasSelection()) return "";
+        CharSequence word = ic.getTextBeforeCursor(len, 0);
+        if (word == null || word.length() != len) return "";
+        for (int i = 0; i < len; i++) if (!Character.isLetter(word.charAt(i))) return "";
+        return word.toString();
+    }
+
+    private static boolean suffixMatches(InputConnection ic, String text) {
+        if (ic == null || text.isEmpty()) return false;
+        CharSequence before = ic.getTextBeforeCursor(text.length(), 0);
+        return before != null && text.contentEquals(before);
     }
 
     /** Only a single confirmed space-to-letter change supplies a target for touch learning. */

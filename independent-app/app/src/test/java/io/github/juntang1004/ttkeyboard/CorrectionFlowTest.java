@@ -96,6 +96,7 @@ public class CorrectionFlowTest {
     @Test public void suggestionCanBeDismissedOrAcceptedAfterSpace() {
         TypingOptions.addRule(service,"teh","the");
         TypingOptions.setAutoCorrect(service,false);
+        TypingOptions.setPersonalRulesEnabled(service,false);
         open(InputType.TYPE_CLASS_TEXT,0);
         service.onKey("@language");
         type("teh");
@@ -165,7 +166,67 @@ public class CorrectionFlowTest {
         type("ㄱㅏㄴㅏㄷㅏㄹㅏ");
         service.onKey("@enter");
         assertEquals("하나둘\n", field.getText().toString());
+        assertEquals(1, LearnedTypos.ruleUsage(service,"가나",System.currentTimeMillis()).total);
+        assertEquals(1, LearnedTypos.ruleUsage(service,"다라",System.currentTimeMillis()).total);
         service.onKey("@backspace");
         assertEquals("가나다라\n", field.getText().toString());
+    }
+
+    @Test public void spellingIsSuggestedOnBoundaryAndUndoDisablesOnlyThatSpellingRule() {
+        TypingOptions.setSuggestions(service,false);
+        open(InputType.TYPE_CLASS_TEXT,0);
+        type("ㄷㅗㅣㅇㅛ");
+        assertNull(suggestion(panel));
+        service.onKey("@space");
+        assertEquals("되요 ", field.getText().toString());
+        assertEquals("돼요", ((TextView)suggestion(panel)).getText().toString());
+        suggestion(panel).performClick();
+        assertEquals("돼요 ", field.getText().toString());
+        service.onKey("@backspace");
+        assertEquals("되요 ", field.getText().toString());
+        assertFalse(SpellBook.enabled(service,"되요"));
+    }
+
+    @Test public void typoRuleWinsWhenSpellingMatchesSameWord() {
+        TypingOptions.addRule(service,"되요","되나요");
+        open(InputType.TYPE_CLASS_TEXT,0);
+        type("ㄷㅗㅣㅇㅛ");
+        service.onKey("@space");
+        assertEquals("되나요 ", field.getText().toString());
+    }
+
+    @Test public void disablingDisplayedSpellingRulePreventsStaleAcceptance() {
+        open(InputType.TYPE_CLASS_TEXT,0);
+        type("ㄷㅗㅣㅇㅛ");
+        service.onKey("@space");
+        assertNotNull(suggestion(panel));
+        SpellBook.setEnabled(service, "되요", false);
+        service.onKey("@accept");
+        assertEquals("되요 ", field.getText().toString());
+    }
+
+    @Test public void learnByDeletingAndRetypingOnlyInEligibleFields() {
+        open(InputType.TYPE_CLASS_TEXT,0);
+        type("ㅈㅏㅇㅏ");
+        service.onKey("@backspace");
+        service.onKey("@backspace");
+        // Correct the last vowel on a newly typed syllable before finishing the word.
+        type("ㅇㅓ");
+        service.onKey("@space");
+        assertEquals("자어 ",field.getText().toString());
+        assertEquals(1,LearnedTypos.count(service));
+        LearnedTypos.Candidate pair = LearnedTypos.list(service, LearnedTypos.Order.COUNT).get(0);
+        assertTrue("자아".endsWith(pair.from));
+        assertTrue("자어".endsWith(pair.to));
+        LearnedTypos.clear(service);
+        field.setText("");
+        open(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD,0);
+        service.onKey("@language");
+        type("ㅈㅏㅇㅣ");
+        service.onKey("@backspace");
+        type("ㅗ");
+        service.onKey("@space");
+        assertEquals(0,reads);
+        assertEquals(0,LearnedTypos.count(service));
     }
 }

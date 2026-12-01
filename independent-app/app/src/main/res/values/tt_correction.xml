@@ -1,0 +1,92 @@
+<resources>
+    <string name="tt_correct_title">오타 제안 · 자동 교정</string>
+    <string name="tt_correct_entry_body">오타 학습, 내 교정 규칙, 맞춤법 사전</string>
+    <string name="tt_touch_entry_title">터치 범위 학습 · 수동 보정</string>
+    <string name="tt_touch_entry_body">자주 빗나가는 키의 위치와 범위 조절</string>
+    <string name="tt_correct_back">뒤로</string>
+    <string name="tt_correct_options">오타 인식</string>
+    <string name="tt_correct_suggestion">오타 제안</string>
+    <string name="tt_correct_suggestion_body">고칠 수 있는 말을 키보드 위에 표시합니다.</string>
+    <string name="tt_correct_bottom">ㅊ·ㅍ·ㅠ·ㅜ 오타 자동 교정</string>
+    <string name="tt_correct_bottom_body">이 글쇠와 스페이스를 혼동한 오타를 고칩니다.</string>
+    <string name="tt_correct_retype">삭제 후 다시 친 오타 학습</string>
+    <string name="tt_correct_retype_body">이웃한 키를 잘못 눌렀다가 고친 단어를 모읍니다.</string>
+    <string name="tt_correct_my">내 오타</string>
+    <string name="tt_learned_title">자동 학습한 오타</string>
+    <string name="tt_rules_manage_title">자동 교정 규칙</string>
+    <string name="tt_personal_toggle">등록한 규칙 자동 적용</string>
+    <string name="tt_personal_toggle_body">직접 등록한 오타와 바꿀 말을 사용합니다.</string>
+    <string name="tt_learned_count">%1$d개 · 눌러서 등록하거나 제외</string>
+    <string name="tt_personal_count">%1$d개 · 규칙 추가 및 편집</string>
+    <string name="tt_spell_group">맞춤법</string>
+    <string name="tt_spell_toggle">맞춤법 제안</string>
+    <string name="tt_spell_toggle_body">키보드 위 제안을 누르면 바른 표기로 바꿉니다.</string>
+    <string name="tt_spell_auto_off">되돌리기로 자동 해제됨</string>
+    <string name="tt_spelling_title">맞춤법 목록</string>
+    <string name="tt_spell_count">%1$d개 · 꺼진 항목 %2$d개</string>
+    <string name="tt_local_hint">학습한 오타와 직접 등록한 규칙은 이 기기에 저장합니다.</string>
+    <string name="tt_search_hint">오타 또는 바꿀 말 검색</string>
+    <string name="tt_learned_hint">항목을 눌러 자동 교정에 등록하거나 앞으로 학습에서 제외할 수 있습니다.</string>
+    <string name="tt_spell_hint">검색하거나 분류를 선택하세요. 항목별로 제안을 켜고 끌 수 있습니다.</string>
+    <string name="tt_match_none">검색 조건에 맞는 항목이 없습니다.</string>
+    <string name="tt_learned_none">아직 학습한 오타가 없습니다. 입력 중 잘못 누른 이웃 키를 지우고 다시 치면 여기에 모입니다.</string>
+    <string name="tt_learned_times">%1$d회 다시 입력</string>
+    <string name="tt_promote">자동 교정에 등록</string>
+    <string name="tt_exclude">이 오타를 앞으로 제외</string>
+    <string name="tt_excluded">제외한 오타</string>
+    <string name="tt_excluded_count">제외한 오타 %1$d개</string>
+    <string name="tt_include">다시 학습에 포함</string>
+    <string name="tt_excluded_empty">제외한 오타가 없습니다.</string>
+    <string name="tt_clear_singles">1회 학습 항목 삭제</string>
+    <string name="tt_clear_learned">학습한 오타 모두 삭제</string>
+    <string name="tt_clear_singles_confirm">한 번만 학습한 오타를 모두 삭제할까요?</string>
+    <string name="tt_clear_learned_confirm">학습한 오타를 모두 삭제할까요?</string>
+    <string name="tt_row_delete_confirm">%1$s 항목을 삭제할까요?</string>
+    <string name="tt_results_count">총 %1$d개 · 검색 결과 %2$d개</string>
+    <string name="tt_more">더 보기</string>
+    <string name="tt_category_all">모든 분류</string>
+    <string name="tt_category">분류 · %1$s</string>
+    <string name="tt_off_only">꺼진 항목만</string>
+    <string name="tt_enable_all">꺼진 맞춤법 항목 모두 켜기</string>
+    <string name="tt_enable_confirm">꺼져 있는 맞춤법 제안을 모두 켤까요?</string>
+    <string name="tt_spell_enable_all_action">켜기</string>
+    <string name="tt_sort">정렬 · %1$s</string>
+    <string name="tt_sort_title">정렬 기준</string>
+    <string name="tt_category_title">맞춤법 분류</string>
+    <string name="tt_more_forms">수록 표기 보기</string>
+    <string name="tt_forms_count">수록 표기 %1$d쌍 보기</string>
+    <string name="tt_month_rates">1,000어절당 교정 · 이번 달 %1$s / 지난달 %2$s</string>
+    <string name="tt_rate_empty">기록 없음</string>
+    <string name="tt_rate_value">%1$.1f회</string>
+    <string-array name="tt_sort_choices">
+        <item>최근 30일 많은 순</item><item>최근 30일 적은 순</item>
+        <item>전체 사용 많은 순</item><item>전체 사용 적은 순</item>
+        <item>오래 사용하지 않은 순</item><item>가나다순</item><item>가나다 역순</item>
+    </string-array>
+    <string name="tt_use_line">최근 30일 %1$d회 · 전체 %2$d회 · %3$s</string>
+    <string name="tt_use_never">사용 기록 없음</string>
+    <string name="tt_last_date">마지막 %1$s</string>
+    <string name="tt_clear_usage">사용 기록 초기화</string>
+    <string name="tt_clear_usage_confirm">이 목록의 사용 횟수와 마지막 사용 날짜를 지울까요?</string>
+    <string name="tt_apply_failed">자동 교정에 등록할 수 없습니다. 규칙의 글자와 개수를 확인하세요.</string>
+    <string name="tt_correct_save_failed">기기에 변경 내용을 저장하지 못했습니다.</string>
+    <item type="id" name="tt_correction_entry"/>
+    <item type="id" name="tt_correct_back"/>
+    <item type="id" name="tt_retype_switch"/>
+    <item type="id" name="tt_learned_entry"/>
+    <item type="id" name="tt_rules_entry"/>
+    <item type="id" name="tt_spelling_switch"/>
+    <item type="id" name="tt_spelling_entry"/>
+    <item type="id" name="tt_personal_switch"/>
+    <item type="id" name="tt_correct_search"/>
+    <item type="id" name="tt_correct_sort"/>
+    <item type="id" name="tt_correct_category"/>
+    <item type="id" name="tt_correct_off_only"/>
+    <item type="id" name="tt_correct_clear_hits"/>
+    <item type="id" name="tt_correct_enable_all"/>
+    <item type="id" name="tt_correct_results"/>
+    <item type="id" name="tt_correct_excluded"/>
+    <item type="id" name="tt_clear_singles"/>
+    <item type="id" name="tt_clear_learned"/>
+    <item type="id" name="tt_correct_more"/>
+</resources>

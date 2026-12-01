@@ -2,6 +2,7 @@ package io.github.juntang1004.ttkeyboard.engine;
 
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,11 +53,13 @@ final class RuleSet {
         final String text;
         final boolean changed;
         private final BitSet produced;
+        final List<String> matched;
 
-        Applied(String text, boolean changed, BitSet produced) {
+        Applied(String text, boolean changed, BitSet produced, List<String> matched) {
             this.text = text;
             this.changed = changed;
             this.produced = produced;
+            this.matched = Collections.unmodifiableList(matched);
         }
 
         /** True when any character in [from, to) of {@link #text} was produced by a rule. */
@@ -67,11 +70,12 @@ final class RuleSet {
     }
 
     Applied apply(String text) {
-        if (replacements.isEmpty()) return new Applied(text, false, new BitSet());
+        if (replacements.isEmpty()) return new Applied(text, false, new BitSet(), Collections.emptyList());
         int limit = text.length();
         while (limit > 0 && !Character.isWhitespace(text.charAt(limit - 1))) limit--;
         StringBuilder out = null;
         BitSet produced = new BitSet();
+        List<String> matched = new ArrayList<>();
         int i = 0;
         while (i < limit) {
             String match = match(text, i, limit);
@@ -82,14 +86,15 @@ final class RuleSet {
             }
             if (out == null) out = new StringBuilder(text.length() + 8).append(text, 0, i);
             String value = replacements.get(match);
+            matched.add(match);
             produced.set(out.length(), out.length() + value.length());
             out.append(value);
             i += match.length();
         }
-        if (out == null) return new Applied(text, false, produced);
+        if (out == null) return new Applied(text, false, produced, matched);
         out.append(text, limit, text.length());
         String result = out.toString();
-        return new Applied(result, !result.equals(text), produced);
+        return new Applied(result, !result.equals(text), produced, matched);
     }
 
     private String match(String text, int at, int limit) {

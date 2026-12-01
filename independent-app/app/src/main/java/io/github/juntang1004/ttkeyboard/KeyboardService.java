@@ -82,6 +82,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
 
     @Override
     public void onFinishInputView(boolean finishingInput) {
+        if (panel != null && assistanceAllowed) panel.finishTouchInput();
         corrections.clear();
         if (panel != null) panel.cancelKeyRepeats();
         adapter.flush();
@@ -90,6 +91,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
 
     @Override
     public void onFinishInput() {
+        if (panel != null && assistanceAllowed) panel.finishTouchInput();
         assistanceAllowed = false;
         if (panel != null) panel.setPrivateField(true);
         corrections.clear();
@@ -101,9 +103,13 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     public void onUpdateSelection(int oldSelStart, int oldSelEnd, int newSelStart, int newSelEnd,
                                   int candidatesStart, int candidatesEnd) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd);
-        if (!processingKey && (newSelStart != newSelEnd || newSelEnd != adapter.caretPosition())) {
+        if (!processingKey && !corrections.expectsDeleteSelection(newSelStart, newSelEnd)
+                && (newSelStart != newSelEnd || newSelEnd != adapter.caretPosition())) {
             corrections.clear();
-            if (panel != null) panel.setSuggestion(null);
+            if (panel != null) {
+                panel.clearTouchContext();
+                panel.setSuggestion(null);
+            }
         }
         adapter.selectionChanged(newSelStart, newSelEnd, candidatesStart, candidatesEnd);
     }
@@ -154,7 +160,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     }
 
     private void configureCorrections() {
-        corrections.configure(assistanceAllowed && TypingOptions.suggestions(this),
+        corrections.configure(this, assistanceAllowed && TypingOptions.suggestions(this),
                 assistanceAllowed && TypingOptions.autoCorrect(this),
                 assistanceAllowed ? TypingOptions.rules(this) : java.util.Collections.emptyMap());
     }

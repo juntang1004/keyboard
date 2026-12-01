@@ -5,6 +5,7 @@ import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -50,14 +51,17 @@ final class KeyboardPanel extends LinearLayout {
     private final Listener listener;
     private final TouchPointers pointers;
     private final ArrayList<TouchPointers.Cell> cells = new ArrayList<>();
+    private final TouchSession touchSession = new TouchSession();
     private boolean privateField = true;
     private boolean shiftedLetters;
     private String suggestion;
     private LinearLayout suggestionStrip;
     private String practiceKey;
     private PracticeListener practiceListener;
+    private boolean practiceEditor;
     private TouchPointers.Cell suggestedTarget;
     private float suggestedX, suggestedY;
+    private int suggestedActual, suggestedRevision;
     private long suggestedAt;
     private EditorPolicy.Page basePage = EditorPolicy.Page.KOREAN;
     private EditorPolicy.Page sourceTextPage = EditorPolicy.Page.KOREAN;
@@ -209,7 +213,7 @@ final class KeyboardPanel extends LinearLayout {
     private void tool(LinearLayout bar, int icon, String label, String command) {
         ImageButton b = new ImageButton(getContext());
         b.setImageResource(icon);
-        b.setImageTintList(ColorStateList.valueOf(ink));
+        if (icon != R.drawable.ic_controls) b.setImageTintList(ColorStateList.valueOf(ink));
         b.setScaleType(android.widget.ImageView.ScaleType.CENTER);
         b.setPadding(0, 0, 0, 0);
         b.setContentDescription(label);
@@ -479,8 +483,18 @@ final class KeyboardPanel extends LinearLayout {
 
     void cancelKeyRepeats() {
         pointers.cancel();
-        suggestedTarget = null;
+        clearTouchContext();
         cancelButtonRepeat();
+    }
+
+    void clearTouchContext() {
+        touchSession.clear();
+        suggestedTarget = null;
+    }
+
+    void finishTouchInput() {
+        if (!privateField && !practiceEditor && !training()) touchSession.finish(getContext());
+        else touchSession.clear();
     }
 
     private void cancelButtonRepeat() {
@@ -567,6 +581,39 @@ final class KeyboardPanel extends LinearLayout {
         activate(view.isAttachedToWindow() ? view : this, key);
     }
 
+    TouchPointers.Cell holdTarget(TouchPointers.Cell raw, float x, float y) {
+        if (privateField || raw.page != currentPage || !isAlphabet(currentPage) || !TouchLearning.enabled(getContext()))
+            return raw;
+        int index = TouchGeometry.index(currentPage, raw.key);
+        if (index < 0) return raw;
+        RectF region = TouchGeometry.bounds(index);
+        return mappedCell(raw, region.centerX() + raw.x(x) * region.width(), region.centerY() + raw.y(y));
+    }
+
+    void holdAction(TouchPointers.Cell raw, TouchPointers.Cell target, float x, float y, String key, boolean first) {
+        if (first && "@backspace".equals(key) && !privateField && !practiceEditor
+                && raw.page == currentPage && isAlphabet(currentPage) && TouchLearning.enabled(getContext())) {
+            int index = TouchGeometry.index(currentPage, raw.key);
+            if (index >= 0) {
+                RectF bounds = TouchGeometry.bounds(index);
+                touchSession.touch(getContext(), currentPage, compact, TouchGeometry.DELETE, index,
+                        bounds.centerX() + raw.x(x) * bounds.width(), bounds.centerY() + raw.y(y));
+            }
+        } else {
+            // A repeated delete no longer has a reliable one-to-one correspondence to the next tap.
+            touchSession.clear();
+        }
+        touchAction(target.view, key);
+    }
+
+    private TouchPointers.Cell mappedCell(TouchPointers.Cell raw, float gx, float gy) {
+        int target = TouchHistory.pickCurrent(getContext(), currentPage, compact, gx, gy);
+        if (target >= 0 && target != TouchGeometry.index(currentPage, raw.key))
+            for (TouchPointers.Cell cell : cells)
+                if (TouchGeometry.index(currentPage, cell.key) == target) return cell;
+        return raw;
+    }
+
     void touchTap(TouchPointers.Cell hit, float x, float y) {
         if (training()) {
             samplePractice(hit, x, y);
@@ -577,35 +624,38 @@ final class KeyboardPanel extends LinearLayout {
             touchAction(hit.view, hit.key);
             return;
         }
-        TouchPointers.Cell chosen = calibrated(hit, x, y);
-        String key = chosen.letter >= 0 ? letterGlyph(chosen.letter) : chosen.key;
+        boolean eligible = !privateField && isAlphabet(currentPage) && TouchLearning.enabled(getContext());
+        int raw = eligible ? TouchGeometry.index(currentPage, hit.key) : -1;
         TouchPointers.Cell alternative = spaceNeighbor(hit, x, y);
+        float gx = Float.NaN, gy = Float.NaN;
+        TouchPointers.Cell chosen = hit;
+        if (raw >= 0) {
+            RectF rect = TouchGeometry.bounds(raw);
+            gx = rect.centerX() + hit.x(x) * rect.width();
+            gy = rect.centerY() + hit.y(y);
+            chosen = mappedCell(hit, gx, gy);
+            int typed = TouchGeometry.index(currentPage, chosen.key);
+            if (practiceEditor) {
+                recordPractice(TouchGeometry.index(currentPage, practiceKey), typed, gx, gy);
+            } else {
+                touchSession.touch(getContext(), currentPage, compact, typed, raw, gx, gy, alternative == null);
+            }
+        } else {
+            touchSession.clear();
+        }
+        String key = chosen.letter >= 0 ? letterGlyph(chosen.letter) : chosen.key;
         if (alternative != null && chosen == hit) {
-            suggestedTarget = alternative.letter >= 0 && TouchLearning.enabled(getContext()) ? alternative : null;
-            suggestedX = x;
-            suggestedY = y;
+            suggestedTarget = eligible && !practiceEditor ? alternative : null;
+            suggestedX = gx;
+            suggestedY = gy;
+            suggestedActual = raw;
+            if (suggestedTarget != null) suggestedRevision = TouchLearning.revision(getContext());
             suggestedAt = android.os.SystemClock.uptimeMillis();
             KeyFeedback.play(hit.view.isAttachedToWindow() ? hit.view : this, key);
             listener.onKeyWithNeighbor(key, alternative.key);
         } else {
             touchAction(chosen.view, key);
         }
-    }
-
-    private TouchPointers.Cell calibrated(TouchPointers.Cell hit, float x, float y) {
-        if (privateField || hit.letter < 0 || hit.page != currentPage
-                || Math.max(Math.abs(hit.x(x)), Math.abs(hit.y(y))) < .36f
-                || !TouchLearning.enabled(getContext())) return hit;
-        float best = TouchLearning.score(getContext(), currentPage, compact, hit.letter, hit.x(x), hit.y(y), false) - .30f;
-        TouchPointers.Cell chosen = hit;
-        for (TouchPointers.Cell c : cells) {
-            if (c == hit || c.letter < 0 || c.page != currentPage) continue;
-            float dx = c.x(x), dy = c.y(y);
-            if (Math.abs(dx) > .67f || Math.abs(dy) > .67f) continue;
-            float score = TouchLearning.score(getContext(), currentPage, compact, c.letter, dx, dy, true);
-            if (score < best) { chosen = c; best = score; }
-        }
-        return chosen;
     }
 
     private TouchPointers.Cell spaceNeighbor(TouchPointers.Cell hit, float x, float y) {
@@ -625,10 +675,14 @@ final class KeyboardPanel extends LinearLayout {
         TouchPointers.Cell target = suggestedTarget;
         suggestedTarget = null;
         if (privateField || target == null || target.page != currentPage || !target.key.equals(intendedKey)
+                || suggestedRevision != TouchLearning.revision(getContext())
                 || android.os.SystemClock.uptimeMillis() - suggestedAt > 15000) return;
-        TouchLearning.record(getContext(), currentPage, compact, target.letter,
-                target.x(suggestedX), target.y(suggestedY));
+        touchSession.clear();
+        TouchHistory.record(getContext(), currentPage, compact, TouchGeometry.index(currentPage, target.key),
+                suggestedActual, suggestedX, suggestedY, TouchHistory.Source.CORRECTION);
     }
+
+    void setTrainingTarget(String target) { practiceEditor = true; practiceKey = target; }
 
     void setPractice(String target, PracticeListener callback) {
         practiceKey = target;
@@ -638,17 +692,22 @@ final class KeyboardPanel extends LinearLayout {
     boolean training() { return practiceListener != null; }
 
     private void samplePractice(TouchPointers.Cell hit, float x, float y) {
-        if (privateField || hit.letter < 0 || hit.page != currentPage) { practiceListener.onSample(false); return; }
-        int wanted = letterIndex(currentPage, practiceKey);
-        for (TouchPointers.Cell c : cells) {
-            if (c.letter == wanted && wanted >= 0) {
-                boolean recorded = TouchLearning.record(getContext(), currentPage, compact, wanted, c.x(x), c.y(y));
-                if (recorded) KeyFeedback.play(hit.view, c.key);
-                practiceListener.onSample(recorded);
-                return;
-            }
+        int actual = TouchGeometry.index(currentPage, hit.key);
+        int wanted = TouchGeometry.index(currentPage, practiceKey);
+        boolean ok = false;
+        if (!privateField && hit.page == currentPage && actual >= 0 && wanted >= 0) {
+            RectF r = TouchGeometry.bounds(actual);
+            ok = recordPractice(wanted, actual, r.centerX() + hit.x(x) * r.width(), r.centerY() + hit.y(y));
         }
-        practiceListener.onSample(false);
+        if (ok) KeyFeedback.play(hit.view, hit.key);
+        practiceListener.onSample(ok);
+    }
+
+    private boolean recordPractice(int wanted, int actual, float x, float y) {
+        if (!TouchGeometry.valid(wanted)) return false;
+        RectF r = TouchGeometry.bounds(wanted);
+        if (x < r.left - 1 || x > r.right + 1 || y < r.top - 1 || y > r.bottom + 1) return false;
+        return TouchHistory.record(getContext(), currentPage, compact, wanted, actual, x, y, TouchHistory.Source.PRACTICE);
     }
 
     private LinearLayout row() {

@@ -1,0 +1,179 @@
+package io.github.juntang1004.ttkeyboard;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeTrue;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Predicate;
+import org.junit.Test;
+
+/** Pure JVM tests of catalog parsing and matching, including the bundled {@code assets/spell.tsv}. */
+public class SpellCatalogTest {
+    private static final Predicate<String> ALL = id -> true;
+
+    private static SpellCatalog bundled() throws IOException {
+        Path path = Paths.get("src", "main", "assets", SpellBook.ASSET);
+        if (!Files.isRegularFile(path)) path = Paths.get("app", "src", "main", "assets", SpellBook.ASSET);
+        assumeTrue("bundled spell.tsv not found", Files.isRegularFile(path));
+        try (InputStream in = Files.newInputStream(path)) {
+            return SpellCatalog.parse(new InputStreamReader(in, StandardCharsets.UTF_8));
+        }
+    }
+
+    private static SpellCatalog of(String tsv) {
+        try {
+            return SpellCatalog.parse(new StringReader(tsv));
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static String fix(SpellCatalog catalog, String word) {
+        SpellCatalog.Result r = catalog.match(word, ALL);
+        return r == null ? null : r.replacement;
+    }
+
+    // --- bundled catalog ---------------------------------------------------------------------------------------
+
+    @Test
+    public void bundledCatalogHasEveryRuleWithUniqueIds() throws IOException {
+        SpellCatalog catalog = bundled();
+        assertEquals(363, catalog.rules().size());
+        Set<String> ids = new HashSet<>();
+        for (SpellCatalog.Rule rule : catalog.rules()) {
+            assertTrue(rule.id, ids.add(rule.id));
+            assertTrue(rule.id, SpellCatalog.MODES.indexOf(rule.mode) >= 0);
+            assertEquals(rule.wrongs.size(), rule.rights.size());
+            assertTrue(rule.id, !rule.display.isEmpty() && !rule.category.isEmpty());
+        }
+    }
+
+    @Test
+    public void everyBundledWrongFormIsCorrected() throws IOException {
+        SpellCatalog catalog = bundled();
+        List<String> failures = new ArrayList<>();
+        for (SpellCatalog.Rule rule : catalog.rules()) {
+            for (int i = 0; i < rule.wrongs.size(); i++) {
+                String wrong = rule.wrongs.get(i), right = rule.rights.get(i);
+                if (!right.equals(fix(catalog, wrong))) failures.add(rule.id + ": " + wrong + " -> " + fix(catalog, wrong));
+            }
+        }
+        assertTrue(failures.toString(), failures.isEmpty());
+    }
+
+    @Test
+    public void bundledCorrectFormsAreLeftAlone() throws IOException {
+        SpellCatalog catalog = bundled();
+        List<String> failures = new ArrayList<>();
+        for (SpellCatalog.Rule rule : catalog.rules()) {
+            for (String right : rule.rights) {
+                for (String word : right.split(" ")) {
+                    String changed = fix(catalog, word);
+                    if (changed != null) failures.add(rule.id + ": " + word + " -> " + changed);
+                }
+            }
+        }
+        assertTrue(failures.toString(), failures.isEmpty());
+    }
+
+    @Test
+    public void bundledModesBehaveAsDocumented() throws IOException {
+        SpellCatalog catalog = bundled();
+        // s: substring anywhere
+        assertEquals("안됐다", fix(catalog, "안됬다"));
+        // e: word ending only
+        assertEquals("안돼요", fix(catalog, "안되요"));
+        assertNull(fix(catalog, "되요가"));
+        assertEquals("했고요", fix(catalog, "했구요"));
+        // p: word start, the rest of the word kept
+        assertEquals("역할을", fix(catalog, "역활을"));
+        assertNull(fix(catalog, "주역활"));
+        // x: exact word only
+        assertEquals("굳이", fix(catalog, "구지"));
+        assertNull(fix(catalog, "구지는"));
+        // w: whole word plus particles, allomorph follows the corrected stem
+        assertEquals("만둣국이", fix(catalog, "만두국이"));
+        assertEquals("로봇이", fix(catalog, "로보트가"));
+        assertEquals("로봇을", fix(catalog, "로보트를"));
+        assertEquals("로봇으로", fix(catalog, "로보트로"));
+        assertEquals("설렘은", fix(catalog, "설레임은"));
+        assertEquals("내 거는", fix(catalog, "내꺼는"));
+        assertNull(fix(catalog, "로보트와같은"));
+        // punctuation around the word is preserved
+        assertEquals("\"됐다!\"", fix(catalog, "\"됬다!\""));
+    }
+
+    @Test
+    public void ordinaryWordsAreNotTouched() throws IOException {
+        SpellCatalog catalog = bundled();
+        for (String word : new String[] {"안녕하세요", "됐다", "돼요", "할게요", "웬일", "학교에", "감사합니다", "역할",
+                "로봇", "가게", "메뉴", "되다", "되는", "되었다", "봬요", "금세", "재미있다", "hello", "", "!!"}) {
+            assertNull(word, catalog.match(word, ALL));
+        }
+        assertNull(catalog.match(null, ALL));
+    }
+
+    @Test
+    public void disabledRulesAreSkipped() throws IOException {
+        SpellCatalog catalog = bundled();
+        SpellCatalog.Result r = catalog.match("안됬다", ALL);
+        assertNotNull(r);
+        String id = r.ruleIds.get(0);
+        assertNull(catalog.match("안됬다", rule -> !rule.equals(id)));
+    }
+
+    // --- matching semantics on a small catalog -----------------------------------------------------------------
+
+    @Test
+    public void parsingSkipsMalformedRowsAndDuplicates() {
+        SpellCatalog c = of("﻿a\tA\ts\tab=cd\t일반\n"
+                + "# comment\n\n"
+                + "b\tB\tq\tx=y\t일반\n"          // unknown mode
+                + "c\tC\ts\tnoequals\t일반\n"     // no pair
+                + "a\tdup\ts\tzz=yy\t일반\n"      // duplicate id
+                + "d\t\tx\t같=같|틀=맞\t\n"       // identity pair dropped, empty display/category
+                + "short\trow\n");
+        assertEquals(2, c.rules().size());
+        SpellCatalog.Rule d = c.rules().get(1);
+        assertEquals("틀 → 맞", d.display);
+        assertEquals("", d.category);
+        assertEquals(1, d.wrongs.size());
+    }
+
+    @Test
+    public void severalLongestNonCascadingMatches() {
+        SpellCatalog c = of("r1\t\ts\t가=나\t일반\nr2\t\ts\t나=다\t일반\nr3\t\ts\t가가=라\t일반\nr4\t\te\t요=유\t일반\n");
+        SpellCatalog.Result r = c.match("가가나가요", ALL);
+        assertEquals("라다나유", r.replacement);
+        assertEquals(List.of("r3", "r2", "r1", "r4"), r.ruleIds);
+    }
+
+    @Test
+    public void particleChainsAndAllomorphs() {
+        assertTrue(SpellCatalog.particles("", 3));
+        assertTrue(SpellCatalog.particles("에서는", 3));
+        assertTrue(SpellCatalog.particles("까지도", 3));
+        assertTrue(!SpellCatalog.particles("하다", 3));
+        assertEquals("이", SpellCatalog.attach("책", "가"));
+        assertEquals("가", SpellCatalog.attach("나무", "이"));
+        assertEquals("로", SpellCatalog.attach("길", "으로"));
+        assertEquals("으로", SpellCatalog.attach("책", "로"));
+        assertEquals("예요", SpellCatalog.attach("나무", "이에요"));
+        assertEquals("에서는", SpellCatalog.attach("책", "에서는"));
+        assertEquals("은요", SpellCatalog.attach("책", "는요"));
+    }
+}

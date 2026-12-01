@@ -377,7 +377,7 @@ public class KeyboardFlowTest {
         View page = settings.findViewById(android.R.id.content);
         measureExactly(page, 1080, 2153);
         writeSettingsSection(dir, "settings-feedback.png", page, settings.findViewById(R.id.tt_vibration_strength_slider));
-        writeSettingsSection(dir, "settings-correction.png", page, settings.findViewById(R.id.tt_rule_add_button));
+        writeSettingsSection(dir, "settings-correction-entry.png", page, settings.findViewById(R.id.tt_correction_entry));
     }
 
     @Test @Config(qualifiers = "ko-rKR-w411dp-h820dp-port-420dpi")
@@ -400,12 +400,11 @@ public class KeyboardFlowTest {
                 } finally {
                     theme.recycle();
                 }
-                ArrayList<View> matches = new ArrayList<>();
-                screen.findViewsWithText(matches, "한국어 연습", View.FIND_VIEWS_WITH_TEXT);
-                assertEquals(1, matches.size());
-                assertTrue(matches.get(0).performClick());
                 measureExactly(screen, 1080, 2153);
-                matches.clear();
+                writePng(dir, "touch-calibration-home.png", screen);
+                calibrationClick(screen, "따라쓰기 시작");
+                measureExactly(screen, 1080, 2153);
+                ArrayList<View> matches = new ArrayList<>();
                 screen.findViewsWithText(matches, TouchCalibrationActivity.PROMPTS[0], View.FIND_VIEWS_WITH_TEXT);
                 assertEquals(1, matches.size());
                 assertTrue(matches.get(0).getGlobalVisibleRect(new Rect()));
@@ -413,7 +412,49 @@ public class KeyboardFlowTest {
                 View key = findKey(screen, firstKey);
                 assertNotNull(firstKey, key);
                 assertTrue(key.getGlobalVisibleRect(new Rect()));
+                // Enter a correct syllable and a deliberate error through the same accessible keys.
+                press((ViewGroup) screen, "ㅍ");
+                press((ViewGroup) screen, "ㅏ");
+                press((ViewGroup) screen, "ㅂ");
                 writePng(dir, "touch-calibration-practice.png", screen);
+                // Fixed synthetic coordinates make the result screenshots reproducible without personal touches.
+                seedCalibrationDemo(training.get());
+                calibrationClick(screen, "끝내고 결과 보기");
+                measureExactly(screen, 1080, 2153);
+                writePng(dir, "touch-calibration-results.png", screen);
+                calibrationClick(screen, "터치 범위 상세 설정");
+                measureExactly(screen, 1080, 2153);
+                calibrationClick(screen, "키 선택 · 전체");
+                AlertDialog picker = ShadowAlertDialog.getLatestAlertDialog();
+                picker.getListView().performItemClick(null, 4, 4);
+                measureExactly(screen, 1080, 2153);
+                writePng(dir, "touch-calibration-detail.png", screen);
+            }
+        }
+    }
+
+    private static void calibrationClick(View screen, String title) {
+        ArrayList<View> matches = new ArrayList<>();
+        screen.findViewsWithText(matches, title, View.FIND_VIEWS_WITH_TEXT);
+        for (View match : matches) {
+            if (match instanceof TextView && title.contentEquals(((TextView) match).getText()) && match.isClickable()) {
+                assertTrue(match.performClick());
+                return;
+            }
+        }
+        fail("Missing calibration action " + title);
+    }
+
+    private static void seedCalibrationDemo(Activity activity) {
+        for (int key = 0; key < 26; key++) {
+            android.graphics.RectF cell = TouchGeometry.bounds(key);
+            for (int sample = 0; sample < 6; sample++) {
+                float x = Math.min(9.98f, cell.centerX() + (sample == 0 ? .54f : (sample - 3) * .08f));
+                float y = cell.centerY() + ((key + sample) % 5 - 2) * .06f;
+                int actual = TouchGeometry.nominal(x, y);
+                if (actual < 0) actual = key;
+                TouchHistory.Source source = TouchHistory.Source.values()[(key + sample) % 3];
+                assertTrue(TouchHistory.record(activity, EditorPolicy.Page.KOREAN, false, key, actual, x, y, source));
             }
         }
     }

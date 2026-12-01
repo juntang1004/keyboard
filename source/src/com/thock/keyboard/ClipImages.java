@@ -337,7 +337,7 @@ public class ClipImages extends ContentProvider {
         return d;
     }
 
-    private static boolean isOwnPackageAuthority(Context ctx, String auth) {
+    static boolean isOwnPackageAuthority(Context ctx, String auth) {
         try {
             for (String a : auth.split(";")) {
                 ProviderInfo pi = ctx.getPackageManager().resolveContentProvider(a, PackageManager.MATCH_DISABLED_COMPONENTS);

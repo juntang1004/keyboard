@@ -70,6 +70,16 @@ public final class AutoScreenshots extends JobService {
     /** Keep observing with the application context when the IME window closes. */
     static void refresh(Context context) {
         Context c = context.getApplicationContext();
+        // An update keeps the old persisted picker grant until the app releases it.
+        SharedPreferences legacy = c.getSharedPreferences("screenshot_folder", MODE_PRIVATE);
+        String tree = legacy.getString("tree", null);
+        if (tree != null) {
+            try {
+                c.getContentResolver().releasePersistableUriPermission(android.net.Uri.parse(tree),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (SecurityException alreadyReleased) { /* The user may have revoked it. */ }
+            legacy.edit().clear().apply();
+        }
         JobScheduler jobs = c.getSystemService(JobScheduler.class);
         if (!active(c)) {
             if (observer != null) c.getContentResolver().unregisterContentObserver(observer);

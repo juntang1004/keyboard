@@ -19,7 +19,7 @@ import java.util.List;
 
 /** Image representations supplied by note editors and Android share intents. */
 final class ClipItemImages {
-    static LinkedHashSet<Uri> sources(Context c, ClipData.Item item) {
+    static LinkedHashSet<Uri> sources(Context c, ClipData.Item item, boolean declaresHtml) {
         LinkedHashSet<Uri> result = new LinkedHashSet<>();
         addDirect(result, item.getUri());
         Intent intent = item.getIntent();
@@ -35,14 +35,16 @@ final class ClipItemImages {
                     if (u instanceof Uri) addGranted(c, result, (Uri) u);
             }
         }
+        CharSequence text = item.getText();
         String html = item.getHtmlText();
+        if (html == null && declaresHtml && text != null && text.length() <= 1024 * 1024)
+            html = text.toString();
         if (html != null && html.length() <= 1024 * 1024) {
             Html.fromHtml(html, Html.FROM_HTML_MODE_COMPACT, src -> {
                 addSource(c, result, src);
                 return null;
             }, null);
         }
-        CharSequence text = item.getText();
         if (text != null && text.length() <= 1024 * 1024) {
             String value = text.toString();
             if (value.startsWith("content://") || value.startsWith("data:image/"))
@@ -61,9 +63,15 @@ final class ClipItemImages {
     }
 
     private static void addGranted(Context c, LinkedHashSet<Uri> result, Uri uri) {
-        if (uri != null && "content".equals(uri.getScheme())
-                && c.checkUriPermission(uri, Process.myPid(), Process.myUid(),
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED)
+        if (uri == null || !"content".equals(uri.getScheme()) || uri.getAuthority() == null) return;
+        if (c.checkUriPermission(uri, Process.myPid(), Process.myUid(),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED) {
+            result.add(uri);
+            return;
+        }
+        android.content.pm.ProviderInfo provider = c.getPackageManager().resolveContentProvider(uri.getAuthority(), 0);
+        if (provider != null && provider.exported && provider.readPermission == null
+                && provider.pathPermissions == null && provider.applicationInfo.uid != Process.myUid())
             result.add(uri);
     }
 

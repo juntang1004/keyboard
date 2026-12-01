@@ -23,12 +23,12 @@ final class MixedClips {
         final String value;
         final boolean image;
         final long time;
-        final boolean fromFolder;
+        final boolean screenshot;
         Item(String value, boolean image, long time) {
             this(value, image, time, false);
         }
-        Item(String value, boolean image, long time, boolean fromFolder) {
-            this.fromFolder = fromFolder;
+        Item(String value, boolean image, long time, boolean screenshot) {
+            this.screenshot = screenshot;
             this.value = value;
             this.image = image;
             this.time = time;
@@ -48,6 +48,11 @@ final class MixedClips {
     private static final java.util.HashSet<Long> inFlight = new java.util.HashSet<>();
     private static boolean loaded;
     private static long observed, epoch;
+    private static long checkTime;
+    private static String checkResult = "처리 이력 없음";
+    static synchronized String resultFor(long time) {
+        return checkTime == time ? checkResult : "이번 항목의 처리 이력 없음";
+    }
     private static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("mixed_clips", Context.MODE_PRIVATE);
     }
@@ -79,7 +84,7 @@ final class MixedClips {
 
     private static void save(Context c) {
         JSONArray rows = new JSONArray();
-        for (Item e : history) rows.put(new JSONArray().put(e.value).put(e.image).put(e.time).put(e.fromFolder));
+        for (Item e : history) rows.put(new JSONArray().put(e.value).put(e.image).put(e.time).put(e.screenshot));
         prefs(c).edit().putString("history", rows.toString()).apply();
     }
 
@@ -112,22 +117,29 @@ final class MixedClips {
         if (!new Prefs(c).getClipboard() || (t > 0 && (t == observed || !inFlight.add(t)))) return;
         long time = t > 0 ? t : System.currentTimeMillis();
         long token = epoch;
+        checkTime = t;
+        checkResult = "처리 중";
         copies.execute(() -> {
             boolean done = true;
+            int candidates = 0, saved = 0, texts = 0;
             try {
                 for (int i = 0; i < data.getItemCount(); i++) {
                     ClipData.Item item = data.getItemAt(i);
-                    java.util.Set<Uri> sources = ClipItemImages.sources(c, item);
+                    java.util.Set<Uri> sources = ClipItemImages.sources(c, item, d.hasMimeType("text/html"));
+                    candidates += sources.size();
                     boolean copied = false;
                     for (Uri source : sources) {
-                        if (importImage(c, source, time, token, false, () -> true)) copied = true;
+                        if (importImage(c, source, time, token, false, () -> true)) { copied = true; saved++; }
                         else done = false;
                     }
                     CharSequence text = item.getText();
                     if (!copied && text != null && text.length() > 0 && text.length() <= 100000) {
                         String plain = text.toString();
-                        if (sources.isEmpty() || !plain.equals("\uFFFC")) synchronized (MixedClips.class) {
-                            if (token == epoch && new Prefs(c).getClipboard()) remember(c, new Item(plain, false, time));
+                        if (!plain.equals("\uFFFC")) synchronized (MixedClips.class) {
+                            if (token == epoch && new Prefs(c).getClipboard()) {
+                                remember(c, new Item(plain, false, time));
+                                texts++;
+                            }
                         }
                     }
                 }
@@ -137,7 +149,10 @@ final class MixedClips {
             } finally {
                 synchronized (MixedClips.class) {
                     inFlight.remove(t);
-                    if (t > 0 && done && token == epoch) {
+                    if (checkTime == t)
+                        checkResult = "이미지 후보 " + candidates + " · 저장 " + saved + " · 글 " + texts
+                                + (done ? "" : " · 읽기/저장 실패");
+                    if (t > 0 && done && (saved > 0 || texts > 0) && token == epoch) {
                         observed = t;
                         prefs(c).edit().putLong("observed", t).apply();
                     }
@@ -146,11 +161,7 @@ final class MixedClips {
         });
     }
 
-    /** Called on the folder scanner's worker; success means the private copy is indexed. */
-    static boolean importScreenshot(Context context, Uri source, long timestamp) {
-        return importScreenshot(context, source, timestamp, () -> true);
-    }
-
+    /** Imports an image from the shared screenshot index. */
     static boolean importScreenshot(Context context, Uri source, long timestamp,
                                     java.util.function.BooleanSupplier current) {
         long token;
@@ -158,7 +169,7 @@ final class MixedClips {
         return importImage(context.getApplicationContext(), source, timestamp, token, true, current);
     }
 
-    private static boolean importImage(Context c, Uri source, long time, long token, boolean folder,
+    private static boolean importImage(Context c, Uri source, long time, long token, boolean screenshot,
                                        java.util.function.BooleanSupplier current) {
         if (!new Prefs(c).getClipboard()) return false;
         try {
@@ -166,7 +177,7 @@ final class MixedClips {
             if (uri == null) return false;
             synchronized (MixedClips.class) {
                 if (token == epoch && current.getAsBoolean() && new Prefs(c).getClipboard()) {
-                    remember(c, new Item(uri.toString(), true, time, folder));
+                    remember(c, new Item(uri.toString(), true, time, screenshot));
                     return true;
                 }
                 if (!contains(c, uri)) ClipImages.remove(c, uri);

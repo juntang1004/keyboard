@@ -1,3 +1,5 @@
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:width="24dp" android:height="24dp" android:drawable="@drawable/tt_art_cursor"/>
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"     android:width="24dp" android:height="24dp"     android:viewportWidth="24" android:viewportHeight="24">
+    <group android:translateX="-0.333333" android:translateY="-0.333333" android:scaleX="1.027778" android:scaleY="1.027778">
+        <path android:pathData="M12 3.9v5.3m-2.5-2.8L12 3.9l2.5 2.5M12 20.1v-5.3m-2.5 2.8 2.5 2.5 2.5-2.5M3.9 12h5.3m-2.8-2.5L3.9 12l2.5 2.5M20.1 12h-5.3m2.8-2.5 2.5 2.5-2.5 2.5" android:strokeColor="#FF23212E" android:strokeWidth="1.945946" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+    </group>
+</vector>

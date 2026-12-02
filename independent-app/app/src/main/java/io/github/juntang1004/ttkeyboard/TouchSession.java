@@ -2,90 +2,40 @@ package io.github.juntang1004.ttkeyboard;
 
 import android.content.Context;
 import android.graphics.RectF;
-import android.os.SystemClock;
 
-import java.util.ArrayDeque;
 import java.util.Random;
 
-/** Holds at most six recent physical touches while checking whether the user deletes one. */
+/**
+ * 0.4.0 call sites kept; forwards to DOROK Calib "평소 타자에서 일부 기록" (Ext.calibNoteDown/calibNoteTyped):
+ * letters, space and dot -> Calib.noteKey, backspace -> Calib.noteBackspace, finish -> Calib.settle(finish).
+ * Pending touches live in Calib (SETTLE = 6 later keys without a delete).
+ */
 final class TouchSession {
-    private static final class Tap {
-        final int typed, physical;
-        final float x, y;
-        Tap(int typed, int physical, float x, float y) {
-            this.typed = typed; this.physical = physical; this.x = x; this.y = y;
-        }
-    }
+    TouchSession() {}
+    TouchSession(Random random) {}
 
-    private final ArrayDeque<Tap> pending = new ArrayDeque<>();
-    private final Random random;
-    private Tap deleted;
-    private long deletedAt;
-    private int revision = -1;
-    private EditorPolicy.Page page;
-    private boolean landscape;
+    /** Ext: Calib.discardPending() (cursor drag, correction undo, page switch). */
+    void clear() { Calib.discardPending(); }
 
-    TouchSession() { this(new Random()); }
-    TouchSession(Random random) { this.random = random; }
+    /** Ext.onFinishInput: Calib.settle(s, true). */
+    void finish(Context c) { Calib.settle(c, true); }
 
-    void clear() { pending.clear(); deleted = null; }
-
-    void finish(Context c) {
-        if (page != null && TouchLearning.enabled(c) && revision == TouchLearning.revision(c))
-            settleWord(c);
-        clear();
-    }
-
-    private void settleWord(Context c) {
-        while (!pending.isEmpty()) settleOne(c);
-    }
-
-    private void settleOne(Context c) {
-        Tap settled = pending.removeFirst();
-        int physical = settled.physical;
-        if (random.nextFloat() < (physical == TouchGeometry.SPACE ? .34f : .25f)) {
-            // The mapped key may differ from the physical key. A normal tap cannot establish intent.
-            TouchHistory.record(c, page, landscape, physical, physical, settled.x, settled.y, TouchHistory.Source.NORMAL);
-        }
-    }
+    /** Ext: held delete keeps deleting -> Calib.noteBackspaceRepeat(). */
+    void repeatDelete() { Calib.noteBackspaceRepeat(); }
 
     void touch(Context c, EditorPolicy.Page p, boolean land, int chosen, int actual, float x, float y) {
         touch(c, p, land, chosen, actual, x, y, true);
     }
 
+    /** chosen = key that was entered (after calibration), x/y = touch in TouchGeometry units. */
     void touch(Context c, EditorPolicy.Page p, boolean land, int chosen, int actual, float x, float y,
                boolean confirmedSeparator) {
-        int epoch = TouchLearning.revision(c);
-        if (revision != epoch || p != page || land != landscape) clear();
-        revision = epoch; page = p; landscape = land;
-        if (!TouchLearning.enabled(c)) { clear(); return; }
-        if (chosen == TouchGeometry.DELETE) {
-            // Multiple deletions do not reliably match one physical key, especially in Hangul.
-            boolean repeated = deleted != null;
-            deleted = pending.pollLast();
-            if (repeated) clear();
-            deletedAt = SystemClock.uptimeMillis();
-            if (random.nextFloat() < .25f)
-                TouchHistory.record(c, p, land, actual, actual, x, y, TouchHistory.Source.NORMAL);
-            return;
-        }
-        if (chosen == TouchGeometry.ENTER) { finish(c); return; }
-        if (chosen >= 26 && chosen != TouchGeometry.SPACE && chosen != TouchGeometry.DOT) { clear(); return; }
-        if (deleted != null && deleted.typed != chosen && SystemClock.uptimeMillis() - deletedAt <= 3500) {
-            RectF target = TouchGeometry.bounds(chosen);
-            RectF old = TouchGeometry.bounds(deleted.typed);
-            // Only trust an adjacent-key rewrite when the original tap fell at their shared edge.
-            float gx = Math.max(Math.max(target.left - old.right, old.left - target.right), 0);
-            float gy = Math.max(Math.max(target.top - old.bottom, old.top - target.bottom), 0);
-            if (gx < .02f && gy < .02f && (target.contains(deleted.x, deleted.y)
-                    || (deleted.x >= target.left - .26f && deleted.x <= target.right + .26f
-                    && deleted.y >= target.top - .26f && deleted.y <= target.bottom + .26f)))
-                TouchHistory.record(c, p, land, chosen, deleted.typed, deleted.x, deleted.y, TouchHistory.Source.CORRECTION);
-        }
-        deleted = null;
-        // A confirmed separator closes the preceding word. Retain the separator itself for Backspace.
-        if (confirmedSeparator && (chosen == TouchGeometry.SPACE || chosen == TouchGeometry.DOT)) settleWord(c);
-        pending.addLast(new Tap(chosen, actual, x, y));
-        if (pending.size() > 6) settleOne(c);
+        if (!TouchGeometry.page(p) || !TouchGeometry.valid(chosen) || !Calib.isOn(c)) return;
+        RectF r = TouchGeometry.bounds(chosen);
+        Calib.Geo g = TouchGeometry.geo();
+        float dx = (x - r.centerX()) / g.uw, dy = (y - r.centerY()) / g.uh;
+        String id = TouchGeometry.calibId(chosen);
+        if (chosen == TouchGeometry.DELETE) Calib.noteBackspace(c, dx, dy);
+        else if (Calib.isLetter(id) || Calib.SP.equals(id) || Calib.DT.equals(id)) Calib.noteKey(c, id, dx, dy);
     }
 }

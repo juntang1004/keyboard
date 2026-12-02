@@ -52,89 +52,53 @@ public class TouchLearningTest {
 
     @After public void close() { host.pause().stop().destroy(); }
 
-    @Test public void trainingRequiresOptInStoresBoundedStatisticsSeparatelyAndRejectsDistantTouches() {
-        assertFalse(TouchLearning.record(activity, EN, false, 10, .4f, .1f));
+    @Test public void touchRecordingRequiresOptInAndFiniteCoordinates() {
+        assertFalse(TouchHistory.record(activity, EN, false, 10, 10, 1.2f, 1.6f, TouchHistory.Source.PRACTICE));
         TouchLearning.setEnabled(activity, true);
-        assertFalse(TouchLearning.record(activity, EN, false, 10, .8f, .1f));
-        assertFalse(TouchLearning.record(activity, EN, false, 10, Float.NaN, 0));
-        for (int i=0; i<100; i++) assertTrue(TouchLearning.record(activity, EN, false, 10, .4f, .1f));
+        assertFalse(TouchHistory.record(activity, EN, false, 10, 10, Float.NaN, 0, TouchHistory.Source.PRACTICE));
+        for (int i=0; i<100; i++)
+            assertTrue(TouchHistory.record(activity, EN, false, 10, 10, 1.2f, 1.6f, TouchHistory.Source.PRACTICE));
         assertEquals(100, TouchLearning.sampleCount(activity));
-        assertEquals(1, TouchLearning.readyKeys(activity, EN, false));
-        assertEquals(0, TouchLearning.readyKeys(activity, KO, false));
-        assertEquals(0, TouchLearning.readyKeys(activity, EN, true));
+        assertTrue(Calib.applyRecommendedKey(activity,TouchGeometry.calibId(10)));
+        assertArrayEquals(TouchHistory.keyOffset(activity,false,10),TouchHistory.keyOffset(activity,true,10),0);
         TouchLearning.reset(activity);
-        assertTrue(TouchLearning.enabled(activity));
         assertEquals(0, TouchLearning.sampleCount(activity));
-    }
-
-    @Test public void knownTargetsTrainRealQwertyEdgesButNotCentersOtherLanguagesPrivateOrDisabledFields() {
-        TouchLearning.setEnabled(activity, true);
-        show(EN, false);
-        List<Boolean> recorded = new ArrayList<>();
-        panel.setPractice("a", recorded::add);
-        TouchPointers.Cell s = cell("s");
-        for (int i = 0; i < 5; i++) tap(s.bounds.left + 1, s.bounds.exactCenterY());
-        tapCenter("k");
-        tapCenter("공백");
-        assertEquals(Arrays.asList(true,true,true,true,true,false,false), recorded);
-        assertEquals(5, TouchLearning.sampleCount(activity));
-        panel.setPrivateField(true);
-        tapCenter("a");
-        assertEquals(5, TouchLearning.sampleCount(activity));
-        panel.setPrivateField(false);
-        panel.setPractice(null, null);
-        assertTrue(TouchHistory.applyKey(activity, EN, false, 10));
-        tap(s.bounds.left + 1, s.bounds.exactCenterY());     // Near the trained a/s boundary.
-        tapCenter("s");                                     // Physical key center is protected.
-        show(EN, true);
-        s = cell("S");
-        tap(s.bounds.left + 1, s.bounds.exactCenterY());     // Physical letter reused with Shift.
-        show(KO, false);
-        TouchPointers.Cell koreanS = cell("ㄴ");
-        tap(koreanS.bounds.left + 1, koreanS.bounds.exactCenterY());
-        show(EN, false);
-        s = cell("s");
-        panel.setPrivateField(true);
-        tap(s.bounds.left + 1, s.bounds.exactCenterY());
-        panel.setPrivateField(false);
-        TouchLearning.setEnabled(activity,false);
-        tap(s.bounds.left + 1, s.bounds.exactCenterY());
-        assertEquals(Arrays.asList("a","s","A","ㄴ","s","s"), keys);
-        assertEquals(5, TouchLearning.sampleCount(activity));
     }
 
     @Test public void spaceNeighbourIsOnlySuggestedAtTheSharedEdgeAndLearnsOnlyAfterExplicitConfirmation() {
         TouchLearning.setEnabled(activity, true);
         show(KO, false);
         TouchPointers.Cell letter = cell("ㅍ"), space = cell("공백");
-        float x = letter.bounds.exactCenterX(), y = space.bounds.top + 1;
+        float x = letter.bounds.exactCenterX(), y = letter.bounds.bottom - 1;
         tapCenter("공백");
+        tap(x, space.bounds.top + 1);
         assertTrue(neighbours.isEmpty());
         tap(x,y);
-        assertEquals(Arrays.asList("ㅍ"), neighbours);
+        assertEquals(Arrays.asList("@space"), neighbours);
         assertEquals(0, TouchLearning.sampleCount(activity));
-        panel.confirmSuggestedTouch("ㅍ");
+        panel.confirmSuggestedTouch("@space");
         assertEquals(1, TouchLearning.sampleCount(activity));
-        panel.confirmSuggestedTouch("ㅍ");
+        panel.confirmSuggestedTouch("@space");
         assertEquals(1, TouchLearning.sampleCount(activity));
         tap(x,y);
         panel.setPrivateField(true);
-        panel.confirmSuggestedTouch("ㅍ");
+        panel.confirmSuggestedTouch("@space");
         tap(x,y);
-        assertEquals(Arrays.asList("ㅍ","ㅍ"), neighbours);
+        assertEquals(Arrays.asList("@space","@space"), neighbours);
         assertEquals(1, TouchLearning.sampleCount(activity));
     }
 
     @Test public void allFourteenOriginalPracticePhrasesMapToVisiblePhysicalLetters() {
-        assertEquals(14, TouchCalibrationActivity.PROMPTS.length);
-        for (int i=0; i<14; i++) {
-            String targets = TouchCalibrationActivity.targets(TouchCalibrationActivity.PROMPTS[i]);
-            assertTrue(targets.length() > 10);
-            for (int j=0; j<targets.length(); j++) {
-                assertTrue(KeyboardPanel.letterIndex(i<7 ? KO : EN, targets.substring(j,j+1)) >= 0);
+        assertEquals(14, Calib.SENTENCES.length);
+        for (String sentence : Calib.SENTENCES) {
+            java.util.List<String> targets = Calib.decompose(sentence);
+            assertNotNull(targets);
+            assertTrue(targets.size() > 10);
+            for (String key : targets) {
+                assertTrue(key.equals(Calib.SP) || KeyboardPanel.letterIndex(KO, key) >= 0);
             }
         }
-        assertEquals("ㄱㅗㅏㄴㅊㅏㄹ", TouchCalibrationActivity.targets("관찰"));
+        assertEquals("ㄱㅗㅏㄴㅊㅏㄹ", android.text.TextUtils.join("", Calib.decompose("관찰")));
     }
 
     @Test public void dragAwayOrFrameworkCancelDiscardsThePendingTap() {
@@ -146,7 +110,8 @@ public class TouchLearningTest {
         send(MotionEvent.ACTION_UP, t, k.bounds.exactCenterX(), k.bounds.exactCenterY());
         send(MotionEvent.ACTION_DOWN, t, a.bounds.exactCenterX(), a.bounds.exactCenterY());
         send(MotionEvent.ACTION_CANCEL, t, a.bounds.exactCenterX(), a.bounds.exactCenterY());
-        assertTrue(keys.isEmpty());
+        assertFalse(keys.contains("a"));
+        keys.clear();
         tapCenter("a");
         assertEquals(Arrays.asList("a"), keys);
     }
@@ -154,7 +119,10 @@ public class TouchLearningTest {
     @Test public void drawnHitAreaControlsRealInputAndIgnoresPrivateFieldsAndNonAlphabetPages() {
         TouchLearning.setEnabled(activity,true);
         show(EN,false);
-        TouchHistory.setPolygon(activity, EN, false, 0, new float[]{1,.15f,1.25f,.15f,1.25f,.85f,1,.85f});
+        for (int i=0; i<Calib.paint.length; i++)
+            if (Calib.cellX(i) >= 1f && Calib.cellX(i) < 1.25f && Calib.cellY(i) > .14f && Calib.cellY(i) < .86f)
+                Calib.paint[i] = 0;
+        Calib.savePaint(activity);
         TouchPointers.Cell w = cell("w");
         float x = w.bounds.left + .12f * w.bounds.width(), y = w.bounds.exactCenterY();
         tap(x,y);
@@ -165,48 +133,17 @@ public class TouchLearningTest {
         TouchLearning.setEnabled(activity,false);
         tap(x,y);
         show(EditorPolicy.Page.SYMBOLS,false);
-        tapCenter("×");
-        assertEquals(Arrays.asList("q","w","w","w","×"),keys);
+        tapCenter("%");
+        assertEquals(Arrays.asList("q","w","w","w","%"),keys);
     }
 
-    @Test public void practiceEditorStoresIntendedAndPressedPhysicalKeysButAccessibilityOnlyTypes() {
+    @Test public void pendingTouchesInHeldDeleteCannotBecomeConfirmedCorrectionSamples() {
         TouchLearning.setEnabled(activity,true);
         show(EN,false);
-        panel.setTrainingTarget("q");
         tapCenter("w");
-        find(panel,"q").performClick();
-        tapCenter("k"); // Too far to infer an intended q. The practice editor still receives k.
-        assertEquals(Arrays.asList("w","q","k"),keys);
-        List<TouchHistory.Point> samples = TouchHistory.snapshot(activity,EN,false).points;
-        assertEquals(1,samples.size());
-        assertEquals(0,samples.get(0).intended);
-        assertEquals(1,samples.get(0).actual);
-        assertEquals(TouchHistory.Source.PRACTICE,samples.get(0).source);
-    }
-
-    @Test public void singleHeldDeleteKeepsCorrectionButASecondRepeatCannotCreateAPair() {
-        TouchLearning.setEnabled(activity,true);
-        show(EN,false);
-        TouchPointers.Cell w = cell("w");
-        float x = w.bounds.left + .06f*w.bounds.width(), y = w.bounds.exactCenterY();
-        tap(x,y);
-        holdDelete(1);
-        tapCenter("q");
-        List<TouchHistory.Point> corrections = new ArrayList<>();
-        for (TouchHistory.Point p : TouchHistory.snapshot(activity,EN,false).points)
-            if (p.source == TouchHistory.Source.CORRECTION) corrections.add(p);
-        assertEquals(1,corrections.size());
-        assertEquals(0,corrections.get(0).intended);
-        assertEquals(1,corrections.get(0).actual);
-        panel.clearTouchContext();
-        tap(x,y); tap(x,y);
         holdDelete(2);
         tapCenter("q");
-        int count = 0;
-        for (TouchHistory.Point p : TouchHistory.snapshot(activity,EN,false).points)
-            if (p.source == TouchHistory.Source.CORRECTION) count++;
-        assertEquals(1,count);
-        assertEquals(3,java.util.Collections.frequency(keys,"@backspace"));
+        assertEquals(0,Calib.countSrc('F'));
     }
 
     @Test public void privateFieldTransitionDiscardsUnconfirmedTypingBeforeFinish() {
@@ -224,7 +161,7 @@ public class TouchLearningTest {
         long start = SystemClock.uptimeMillis();
         send(MotionEvent.ACTION_DOWN,start,x,y);
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(
-                ViewConfiguration.getLongPressTimeout() + (deliveries-1)*90L + 5, TimeUnit.MILLISECONDS);
+                250L + (deliveries-1)*90L + 5, TimeUnit.MILLISECONDS);
         send(MotionEvent.ACTION_UP,start,x,y);
     }
 

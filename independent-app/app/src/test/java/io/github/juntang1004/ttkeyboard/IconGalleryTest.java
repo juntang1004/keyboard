@@ -23,7 +23,7 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28, qualifiers = "ko-rKR-w360dp-h640dp-port-mdpi")
 public class IconGalleryTest {
-    @Test public void allThirtyNamedIconsScrollAndFollowTheThreeThemePalettes() {
+    @Test public void namedIconsScrollAndFollowTheThreeThemePalettes() {
         Context context = RuntimeEnvironment.getApplication();
         String[] themes = {KeyboardOptions.LIGHT, KeyboardOptions.DARK, KeyboardOptions.CONTRAST};
         int[] accents = {0xff5342be, 0xffc4b8ff, 0xffffe184};
@@ -39,18 +39,19 @@ public class IconGalleryTest {
             scroll.layout(0, 0, 320, 450);
             assertTrue(scroll.canScrollVertically(1));
             List<String> labels = labels(dialog.findViewById(R.id.tt_gallery_feature_grid), accents[i]);
-            assertEquals(24, labels.size());
+            assertEquals(25, labels.size());
             assertEquals("자판", labels.get(0));
             assertEquals("숫자줄", labels.get(2));
             assertEquals("설정", labels.get(6));
             assertEquals("커서 제스처", labels.get(10));
             assertEquals("맞춤법", labels.get(17));
-            assertEquals("개인정보 보호", labels.get(23));
+            assertEquals("최근 사용한 이모지", labels.get(23));
+            assertEquals("개인정보 보호", labels.get(24));
             List<String> keys = labels(dialog.findViewById(R.id.tt_gallery_key_grid), accents[i]);
             assertEquals(6, keys.size());
             assertEquals("엔터", keys.get(5));
             labels.addAll(keys);
-            assertEquals(30, new HashSet<>(labels).size());
+            assertEquals(31, new HashSet<>(labels).size());
             scroll.scrollTo(0, scroll.getChildAt(0).getHeight());
             assertFalse(scroll.canScrollVertically(1));
             dialog.dismiss();

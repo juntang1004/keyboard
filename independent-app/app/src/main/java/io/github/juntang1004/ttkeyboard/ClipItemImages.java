@@ -44,8 +44,11 @@ final class ClipItemImages {
         }
         CharSequence text = item.getText();
         String html = item.getHtmlText();
-        if (html == null && declaresHtml && text != null && text.length() <= 1024 * 1024)
-            html = text.toString();
+        if (html == null && text != null && text.length() <= 1024 * 1024) {
+            String value = text.toString();
+            if (declaresHtml || value.toLowerCase(java.util.Locale.ROOT).contains("<img "))
+                html = value;
+        }
         if (html != null && html.length() <= 1024 * 1024) {
             Html.fromHtml(html, Html.FROM_HTML_MODE_COMPACT, src -> {
                 addSource(c, result, src);

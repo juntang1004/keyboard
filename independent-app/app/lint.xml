@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <!-- English resources cover the brand label and switch action. Other UI strings use the Korean defaults. -->
+    <issue id="MissingTranslation">
+        <ignore regexp='^"(?!app_name"|tt_switch_to_this_keyboard")[^"]+" is not translated in "en" \(English\)$' />
+    </issue>
+</lint>

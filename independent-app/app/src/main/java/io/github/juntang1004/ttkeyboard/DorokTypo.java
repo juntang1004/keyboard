@@ -34,20 +34,20 @@ final class DorokTypo {
         java.util.Arrays.fill(ti, (short) -1);
         byte[] buf = new byte[n * 2];
         d.readFully(buf);
-        ByteBuffer bb = ByteBuffer.wrap(buf);
-        for (int i = 0; i < n; i++) ti[bb.getChar()] = (short) i;
+        char[] syllables = new char[n];
+        ByteBuffer.wrap(buf).asCharBuffer().get(syllables);
+        for (int i = 0; i < n; i++) ti[syllables[i]] = (short) i;
         buf = new byte[n * 4];
         d.readFully(buf);
-        bb = ByteBuffer.wrap(buf);
         float[] u = new float[n];
+        ByteBuffer.wrap(buf).asFloatBuffer().get(u);
         double tot = 0;
-        for (int i = 0; i < n; i++) { u[i] = bb.getFloat(); tot += u[i]; }
+        for (float frequency : u) tot += frequency;
         int m = d.readInt();
         buf = new byte[m * 4];
         d.readFully(buf);
-        bb = ByteBuffer.wrap(buf);
         int[] k = new int[m];
-        for (int i = 0; i < m; i++) k[i] = bb.getInt();
+        ByteBuffer.wrap(buf).asIntBuffer().get(k);
         byte[] v = new byte[m];
         d.readFully(v);
         tokIdx = ti; uni = u; biKey = k; biVal = v; nTok = n; total = tot;
@@ -151,14 +151,6 @@ final class DorokTypo {
         return ly - 0.5 * Math.pow((x - cx) / SX, 2) - Math.log(SX * 2.5066);
     }
 
-    static char above(float x) {
-        for (int k = 0; k < OVER.length(); k++) {
-            RectF r = keyBounds(OVER.substring(k, k + 1));
-            if (x >= r.left && x < r.right) return OVER.charAt(k);
-        }
-        return 0;
-    }
-
     static final class Stroke {
         final char c, alternate;
         final double llr;
@@ -175,11 +167,7 @@ final class DorokTypo {
 
     void push(char c, float x, float y, Context context, boolean landscape) {
         if (log.size() > 200) log.subList(0, 100).clear();
-        char alt = 0;
-        if (Float.isFinite(x) && Float.isFinite(y)) {
-            if (OVER.indexOf(c) >= 0) alt = ' ';
-            else if (c == ' ') alt = above(x);
-        }
+        char alt = Float.isFinite(x) && Float.isFinite(y) && OVER.indexOf(c) >= 0 ? ' ' : 0;
         double llr = 0;
         if (alt != 0) {
             String pressed = String.valueOf(c), wanted = String.valueOf(alt);
@@ -205,10 +193,60 @@ final class DorokTypo {
     }
 
     static final class Fix {
-        String oldTail, newTail, label;
+        String oldTail, newTail, label, blockKey;
+        List<VowelEdit> vowelEdits = java.util.Collections.emptyList();
+        boolean shortSplit;
         double delta;
         int strokeIndex;
         char replacement;
+    }
+
+    private static final class VowelEdit {
+        final int keyIndex;
+        final char replacement;
+        VowelEdit(int keyIndex, char replacement) {
+            this.keyIndex = keyIndex;
+            this.replacement = replacement;
+        }
+    }
+
+    static List<Stroke> applyVowelEditsToStrokes(List<Stroke> strokes, Fix fix) {
+        List<Character> raw = FixLearn.keys(fix.oldTail);
+        int from = strokes.size() - raw.size();
+        if (from < 0) return java.util.Collections.emptyList();
+        for (int i = 0; i < raw.size(); i++) {
+            if (strokes.get(from + i).c != raw.get(i)) return java.util.Collections.emptyList();
+        }
+        List<Stroke> updated = new ArrayList<>(strokes);
+        for (int i = fix.vowelEdits.size() - 1; i >= 0; i--) {
+            VowelEdit edit = fix.vowelEdits.get(i);
+            int at = from + edit.keyIndex;
+            if (edit.replacement == 0) updated.remove(at);
+            else updated.set(at, new Stroke(edit.replacement, (char) 0, 0));
+        }
+        return updated;
+    }
+
+    /**
+     * Whether a fix may be applied without a tap. DOROK 4.3.1 auto-applies above T_AUTO_UU only, so a
+     * fix between T_SUGGEST and T_AUTO_UU stays a toolbar chip (구규가 → chip 국 가, space keeps 구규가).
+     * In that chip band we also auto-apply when the bundled word list independently confirms the
+     * change: some typed word in the changed run is unknown and every resulting word is known.
+     * The DOROK thresholds and scores are unchanged.
+     */
+    static boolean automatic(Fix fix) {
+        return fix != null && (fix.delta > T_AUTO_UU || (fix.delta > T_SUGGEST && lexicallyConfirmed(fix)));
+    }
+
+    static boolean lexicallyConfirmed(Fix fix) {
+        if (fix == null || fix.blockKey == null || fix.label == null) return false;
+        boolean unknown = false;
+        for (String word : fix.blockKey.split(" ")) if (!word.isEmpty() && !KoreanLexicon.attested(word)) unknown = true;
+        if (!unknown) return false;
+        String[] words = fix.label.split(" ");
+        if (words.length == 0) return false;
+        for (String word : words) if (!attestedToken(word)) return false;
+        return true;
     }
 
     boolean hasAlternatives() {
@@ -217,13 +255,31 @@ final class DorokTypo {
         for (int i = log.size() - 1; i >= 0 && log.size() - i <= 48; i--) {
             Stroke stroke = log.get(i);
             if (stroke.c == ' ' && ++spaces >= 3) break;
-            if (stroke.alternate != 0) return true;
+            if (stroke.alternate == ' ' && OVER.indexOf(stroke.c) >= 0) return true;
         }
         return false;
     }
 
-    Fix findInText(List<Stroke> strokes, String before) {
-        if (!lmReady || strokes.isEmpty()) return null;
+    void retainAfterDelete(String before, String remaining, int remainingLength) {
+        List<Character> old = FixLearn.keys(before);
+        List<Character> kept = FixLearn.keys(remaining);
+        int removed = old.size() - kept.size();
+        if (remaining.length() != remainingLength || removed <= 0 || removed > log.size()
+                || !old.subList(0, kept.size()).equals(kept)) {
+            log.clear();
+            return;
+        }
+        int start = log.size() - removed;
+        for (int i = 0; i < removed; i++) {
+            if (log.get(start + i).c != old.get(kept.size() + i)) {
+                log.clear();
+                return;
+            }
+        }
+        log.subList(start, log.size()).clear();
+    }
+
+    static int windowStart(List<Stroke> strokes) {
         int n = strokes.size(), start = n, runs = 0;
         while (start > 0 && n - start < 48) {
             if (strokes.get(start - 1).c == ' ') { if (++runs >= 3) break; }
@@ -233,46 +289,63 @@ final class DorokTypo {
             while (start < n && strokes.get(start).c != ' ') start++;
             if (start < n) start++;
         }
+        return start;
+    }
+
+    Fix findInText(List<Stroke> strokes, String before, int start) {
+        if (!lmReady || strokes.isEmpty()) return null;
+        int n = strokes.size();
         int len = n - start;
         if (len < 3) return null;
         char[] keys = new char[len];
         for (int i = 0; i < len; i++) keys[i] = strokes.get(start + i).c;
         String base = compose(keys, 0, len);
-        if (!before.endsWith(base)) {
-            if (strokes == log) log.clear();
-            return null;
+        // Editors can rewrite an earlier token independently of the current composition.
+        // Keep the longest complete suffix whose typed keys still match the editor.
+        while (!before.endsWith(base)) {
+            int next = 0;
+            while (next < len && keys[next] != ' ') next++;
+            if (len - next <= 3) return null;
+            start += next + 1;
+            keys = java.util.Arrays.copyOfRange(keys, next + 1, len);
+            len = keys.length;
+            base = compose(keys, 0, len);
         }
 
         double baseScore = score(base);
         Fix best = null;
         for (int i = 0; i < len; i++) {
             Stroke s = strokes.get(start + i);
-            char alt = s.alternate;
-            if (alt == 0 || (s.c == ' ' && (i == 0 || i + 1 == len))) continue;
+            if (s.alternate != ' ' || OVER.indexOf(s.c) < 0 || i == 0 || i == len - 1) continue;
             // ㅠㅠ ㅜㅜ ㅡㅡ 처럼 일부러 겹쳐 친 것은 건드리지 않는다
-            if (s.c != ' ' && ((i > 0 && keys[i - 1] == s.c) || (i + 1 < len && keys[i + 1] == s.c))) continue;
-            if (alt == ' ' && (i == 0 || i == len - 1 || keys[i - 1] == ' ' || keys[i + 1] == ' ')) continue;
+            if (keys[i - 1] == s.c || keys[i + 1] == s.c || keys[i - 1] == ' ' || keys[i + 1] == ' ') continue;
             double llr = s.llr;
 
             // 바뀌는 어절의 시작
             int rs = i;
-            if (alt != ' ') rs = i - 1;                          // 스페이스 → 글자: 앞 어절부터 합쳐짐
             while (rs > 0 && keys[rs - 1] != ' ') rs--;
-            if (rs < 0) rs = 0;
             int re = i + 1;
             while (re < len && keys[re] != ' ') re++;
             String oldRun = compose(keys, rs, re);
             char keep = keys[i];
-            keys[i] = alt;
+            keys[i] = ' ';
+            String newRun = compose(keys, rs, re);
+            // A space inserted in a syllable must not strand its onset or vowel.
+            // Evaluate each tap as one substitution; never keep a broken split.
+            if (!hasCompleteSplit(newRun)) {
+                keys[i] = keep;
+                continue;
+            }
             String cand = compose(keys, 0, len);
             double gain = score(cand) - baseScore;
             double d = gain + llr;
-            if (llr < -9) {
-                // In the original a center tap was discarded before scoring. Permit a strong
-                // lexical split only when both new words are attested and the original is absent.
-                String[] words = compose(keys, rs, re).split(" ");
-                if (alt != ' ' || gain < 15 || words.length != 2 || KoreanLexicon.attested(oldRun)
-                        || !KoreanLexicon.attested(words[0]) || !KoreanLexicon.attested(words[1])) {
+            if (confirmsEmbeddedVowelSplit(oldRun, newRun, s.c)) {
+                // When the wrong vowel took the preceding final consonant, both
+                // sides can still be strongly supported by the original language model
+                // when evaluated as one word. Keep the intended space in the edit.
+                d = Math.max(d, T_AUTO_UU + 0.1);
+            } else if (llr < -9) {
+                if (gain < 15 || !confirmedCenterSplit(oldRun, newRun, s.c)) {
                     keys[i] = keep;
                     continue;
                 }
@@ -283,13 +356,155 @@ final class DorokTypo {
                 f.delta = d;
                 f.oldTail = base.substring(compose(keys0(keys, i, keep), 0, rs).length());
                 f.newTail = cand.substring(compose(keys, 0, rs).length());
-                f.label = compose(keys, rs, re);
-                f.strokeIndex = start + i; f.replacement = alt;
+                f.label = newRun;
+                f.blockKey = oldRun;
+                f.strokeIndex = start + i; f.replacement = ' ';
                 best = f;
             }
             keys[i] = keep;
         }
         return best;
+    }
+
+    private static boolean hasCompleteSplit(String run) {
+        int at = run.indexOf(' ');
+        if (at < 1 || at + 1 >= run.length()) return false;
+        char left = run.charAt(at - 1), right = run.charAt(at + 1);
+        return left >= '가' && left <= '힣' && right >= '가' && right <= '힣';
+    }
+
+    private static boolean confirmsEmbeddedVowelSplit(String typed, String split, char key) {
+        int space = split.indexOf(' ');
+        if ((key != 'ㅜ' && key != 'ㅠ') || space < 1 || split.length() - space < 2
+                || typed.length() != split.length() || KoreanLexicon.attested(typed)) return false;
+        char absorbed = typed.charAt(space);
+        if (absorbed < '가' || absorbed > '힣' || (absorbed - '가') / 28 % 21 != (key == 'ㅜ' ? 13 : 17))
+            return false;
+        String joined = split.substring(0, space) + split.substring(space + 1);
+        double typedScore = score(typed), splitScore = score(split), joinedScore = score(joined);
+        // A single syllable on the right can be the start of an unfinished word.
+        // Keep established words such as 학교 on the original vowel-deletion path.
+        if (split.length() - space == 2 && KoreanLexicon.attested(joined)) return false;
+        return joinedScore - typedScore >= 8 && joinedScore - splitScore >= 5;
+    }
+
+    static Fix findIsolatedVowelSplit(String before) {
+        if (!lmReady || before == null) return null;
+        int end = before.length();
+        // The next syllable may still be a bare onset. Score the complete words
+        // and preserve that onset in the candidate.
+        if (end > 0 && CHO.indexOf(before.charAt(end - 1)) >= 0) end--;
+        int from = end, vowel = -1;
+        while (from > 0 && end - from < 64) {
+            char c = before.charAt(from - 1);
+            if (c == 'ㅜ' || c == 'ㅠ') {
+                if (vowel != -1) return null;
+                vowel = from - 1;
+            } else if (c < '가' || c > '힣') {
+                if (Character.isLetterOrDigit(c)) return null;
+                break;
+            }
+            from--;
+        }
+        if (vowel < from + 2 || end - vowel < 2
+                || (from > 0 && Character.isLetterOrDigit(before.charAt(from - 1)))) return null;
+        String typed = before.substring(from, end);
+        String right = before.substring(vowel + 1, end);
+        String split = before.substring(from, vowel) + " " + right;
+        double gain = score(split) - score(typed);
+        String joined = before.substring(from, vowel) + right;
+        boolean join = preferJoined(typed, split, joined, right);
+        boolean shortSplit = right.length() == 1;
+        if (!join && !(shortSplit
+                ? !KoreanLexicon.attested(typed) && gain >= 20 && score(split) - score(joined) >= 3
+                : gain >= 15 && confirmedCenterSplit(typed, split, before.charAt(vowel)))) return null;
+        Fix fix = new Fix();
+        fix.oldTail = fix.blockKey = before.substring(from);
+        fix.newTail = fix.label = (join ? joined : split) + before.substring(end);
+        fix.shortSplit = shortSplit && !join;
+        fix.vowelEdits = java.util.Collections.singletonList(
+                new VowelEdit(FixLearn.keys(before.substring(from, vowel)).size(), join ? (char) 0 : ' '));
+        fix.delta = gain - 11;
+        return fix;
+    }
+
+    /** Several standalone vowels can each separate complete syllables in the same run. */
+    static Fix findMultipleIsolatedVowelSplits(String before) {
+        if (!lmReady || before == null) return null;
+        int from = before.length();
+        while (from > 0 && before.length() - from < 64) {
+            char c = before.charAt(from - 1);
+            if ((c < '가' || c > '힣') && c != 'ㅜ' && c != 'ㅠ') break;
+            from--;
+        }
+        if (from > 0 && Character.isLetterOrDigit(before.charAt(from - 1))) return null;
+        String typed = before.substring(from);
+        List<Integer> vowels = new ArrayList<>();
+        for (int i = 0; i < typed.length(); i++) {
+            char c = typed.charAt(i);
+            if (c == 'ㅜ' || c == 'ㅠ') vowels.add(i);
+        }
+        if (vowels.size() < 2) return null;
+        StringBuilder corrected = new StringBuilder(typed);
+        int left = 0;
+        List<VowelEdit> edits = new ArrayList<>();
+        for (int i = 0; i < vowels.size(); i++) {
+            int at = vowels.get(i);
+            int right = i + 1 < vowels.size() ? vowels.get(i + 1) : typed.length();
+            if (at > left && at + 1 < right) {
+                String local = typed.substring(left, right);
+                String head = typed.substring(left, at), tail = typed.substring(at + 1, right);
+                String split = head + " " + tail;
+                int rawIndex = FixLearn.keys(typed.substring(0, at)).size();
+                if (preferJoined(local, split, head + tail, tail)) {
+                    corrected.deleteCharAt(at - (typed.length() - corrected.length()));
+                    edits.add(new VowelEdit(rawIndex, (char) 0));
+                } else if (score(split) - score(local) >= 15 && confirmedCenterSplit(local, split, typed.charAt(at))) {
+                    corrected.setCharAt(at - (typed.length() - corrected.length()), ' ');
+                    edits.add(new VowelEdit(rawIndex, ' '));
+                }
+            }
+            left = at + 1;
+        }
+        if (edits.size() < 2) return null;
+        Fix fix = new Fix();
+        fix.oldTail = fix.blockKey = typed;
+        fix.newTail = fix.label = corrected.toString();
+        fix.vowelEdits = edits;
+        return fix;
+    }
+
+    private static boolean preferJoined(String typed, String split, String joined, String tail) {
+        // A future-tense ending belongs to the preceding predicate. Require the model to
+        // independently prefer that attachment over both the raw input and a word break.
+        if ("겠었았".indexOf(tail.charAt(0)) < 0 || KoreanLexicon.attested(typed)) return false;
+        double score = score(joined);
+        return score - score(typed) >= 15 && score - score(split) >= 5;
+    }
+
+    private static boolean confirmedCenterSplit(String typed, String split, char key) {
+        int at = split.indexOf(' ');
+        if (at <= 0 || KoreanLexicon.attested(typed)) return false;
+        if (attestedToken(split.substring(0, at)) && attestedToken(split.substring(at + 1))) return true;
+
+        // For unlisted words, require an isolated jamo between two full syllables on
+        // either side. Every other character must be identical after the key swap.
+        if (typed.length() != split.length() || at < 2 || at + 2 >= typed.length() || typed.charAt(at) != key) return false;
+        for (int i = at - 2; i <= at + 2; i++) {
+            char c = typed.charAt(i);
+            if (i != at && (c < '가' || c > '힣')) return false;
+        }
+        return typed.regionMatches(0, split, 0, at)
+                && typed.regionMatches(at + 1, split, at + 1, typed.length() - at - 1);
+    }
+
+    private static boolean attestedToken(String word) {
+        if (KoreanLexicon.attested(word)) return true;
+        int last = word.length() - 1;
+        // The bundled dictionary lists headwords. A productive single-syllable particle
+        // can follow a listed noun, as in '맞춤법이 적용'.
+        return last >= 2 && "이가은는을를의에도로와과".indexOf(word.charAt(last)) >= 0
+                && KoreanLexicon.attested(word.substring(0, last));
     }
 
     /** keys의 i번째만 원래 글자로 되돌린 복사본 */
@@ -301,7 +516,22 @@ final class DorokTypo {
 
     static final class ExtraVowelFix {
         final String before, after;
-        ExtraVowelFix(String before, String after) { this.before = before; this.after = after; }
+        final String suffix;
+        ExtraVowelFix(String before, String after, String suffix) {
+            this.before = before;
+            this.after = after;
+            this.suffix = suffix;
+        }
+
+        boolean followedByParticle() {
+            switch (suffix) {
+                case "에": case "에서": case "에는": case "에도": case "에게":
+                case "이": case "가": case "은": case "는": case "을": case "를": case "의":
+                case "과": case "와": case "로": case "으로": case "부터": case "까지":
+                case "도": case "만": return true;
+                default: return false;
+            }
+        }
     }
 
     /** Detect a likely extra ㅜ/ㅠ after a final consonant, retaining the consonant. */
@@ -310,7 +540,7 @@ final class DorokTypo {
         if (!lmReady) return fixes;
         while (word.length() >= 3) {
             double base = score(word), bestGain = 10.0;
-            String best = null;
+            ExtraVowelFix best = null;
             for (int i = 0; i + 1 < word.length(); i++) {
                 int first = word.charAt(i) - 0xAC00, second = word.charAt(i + 1) - 0xAC00;
                 if (first < 0 || first >= 11172 || second < 0 || second >= 11172) continue;
@@ -340,11 +570,11 @@ final class DorokTypo {
                 // If more text follows, prefer the existing space correction unless
                 // omitting the accidental vowel has substantially stronger evidence.
                 if (!suffix.isEmpty() && candidateScore - score(prefix + joined + " " + suffix) <= 5.0) continue;
-                if (gain > bestGain) { bestGain = gain; best = candidate; }
+                if (gain > bestGain) { bestGain = gain; best = new ExtraVowelFix(word, candidate, suffix); }
             }
             if (best == null) break;
-            fixes.add(new ExtraVowelFix(word, best));
-            word = best;
+            fixes.add(best);
+            word = best.after;
         }
         return fixes;
     }

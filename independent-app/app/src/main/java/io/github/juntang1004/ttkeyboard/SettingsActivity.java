@@ -5,13 +5,11 @@ import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -53,11 +51,7 @@ public final class SettingsActivity extends Activity {
     private EditText sample;
     private TextView stateTitle;
     private Button setupAction, manageAction;
-    private TypingSettings typingSettings;
-    private static final int PHOTO_ACCESS = 12;
-    private Switch imageHistory, screenshotHistory;
-    private Button photoAccess;
-    private boolean updatingClipboardSettings;
+    private Button clipboardEntry;
 
     @Override protected void onCreate(Bundle state) {
         boolean dark = KeyboardOptions.isDark(this);
@@ -93,9 +87,9 @@ public final class SettingsActivity extends Activity {
         addStatus(page, contrast);
         addTest(page);
         addAppearance(page);
+        KeyGestureSettings.addTo(this, page, dark);
         addFeedback(page);
-        typingSettings = new TypingSettings(this);
-        typingSettings.addTo(page);
+        new TypingSettings(this).addTo(page);
         addClipboardSettings(page);
         Button gallery = action(R.string.tt_icon_gallery, accent, surface);
         gallery.setId(R.id.tt_gallery_button);
@@ -153,9 +147,8 @@ public final class SettingsActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         updateStatus();
-        if (typingSettings != null) typingSettings.refresh();
-        ImageClipboardSettings.refresh(this);
-        updateClipboardSettings();
+        AutoScreenshots.refresh(this);
+        refreshClipboardEntry();
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -169,11 +162,23 @@ public final class SettingsActivity extends Activity {
         brand.setImageResource(R.mipmap.launcher);
         brand.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.addView(brand, size(52, 52));
+        LinearLayout title = column();
         TextView name = label(R.string.app_name, 28, ink, true);
         heading(name);
+        title.addView(name);
+        try {
+            String versionName = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            if (versionName != null) {
+                TextView version = label(R.string.tt_settings_version, 12, muted, false);
+                version.setText(getString(R.string.tt_settings_version, versionName));
+                title.addView(version);
+            }
+        } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
+            // The title is still available if package metadata cannot be read.
+        }
         LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(0, WRAP, 1);
         nameParams.setMarginStart(dp(14));
-        row.addView(name, nameParams);
+        row.addView(title, nameParams);
         page.addView(row);
     }
 
@@ -394,6 +399,13 @@ public final class SettingsActivity extends Activity {
         theme.setStateListAnimator(null);
         theme.setOnClickListener(v -> pickTheme());
         options.addView(theme, full(0));
+        divider(options);
+        Button toolbar = action(R.string.tt_toolbar_options, ink, surface);
+        toolbar.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        toolbar.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, getDrawable(R.drawable.ic_next), null);
+        toolbar.setCompoundDrawableTintList(ColorStateList.valueOf(accent));
+        toolbar.setOnClickListener(v -> startActivity(SettingsUi.intent(this, "toolbar")));
+        options.addView(toolbar, full(0));
     }
 
     private void addFeedback(LinearLayout page) {
@@ -440,64 +452,21 @@ public final class SettingsActivity extends Activity {
     }
 
     private void addClipboardSettings(LinearLayout page) {
-        LinearLayout group = addSettingsGroup(page, R.string.tt_image_clipboard_settings);
-        imageHistory = addSwitch(group, R.id.tt_image_history_switch, R.string.tt_image_history_setting,
-                R.drawable.ic_clipboard, ImageClipboardSettings.enabled(this), (button, checked) -> {
-                    if (updatingClipboardSettings) return;
-                    ImageClipboardSettings.setEnabled(this, checked);
-                    updateClipboardSettings();
-                });
-        divider(group);
-        screenshotHistory = addSwitch(group, R.id.tt_screenshot_history_switch,
-                R.string.tt_screenshot_history_setting, R.drawable.ic_clipboard,
-                ImageClipboardSettings.screenshotsEnabled(this), (button, checked) -> {
-                    if (updatingClipboardSettings) return;
-                    ImageClipboardSettings.setScreenshotsEnabled(this, checked);
-                    updateClipboardSettings();
-                    if (checked && !ImageClipboardSettings.hasFullPhotoAccess(this)) requestPhotoAccess();
-                });
-        photoAccess = action(R.string.tt_photo_access_action, accent, surface);
-        photoAccess.setId(R.id.tt_photo_access_button);
-        photoAccess.setOnClickListener(v -> requestPhotoAccess());
-        group.addView(photoAccess, full(0));
-        group.addView(label(R.string.tt_photo_access_note, 14, muted, false), full(4));
-        updateClipboardSettings();
+        clipboardEntry = action(R.string.tt_clipboard_title, ink, surface);
+        clipboardEntry.setId(R.id.tt_clipboard_entry);
+        clipboardEntry.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        clipboardEntry.setCompoundDrawablesRelativeWithIntrinsicBounds(getDrawable(R.drawable.ic_clipboard),
+                null, getDrawable(R.drawable.ic_next), null);
+        clipboardEntry.setCompoundDrawableTintList(ColorStateList.valueOf(accent));
+        clipboardEntry.setCompoundDrawablePadding(dp(12));
+        clipboardEntry.setOnClickListener(v -> startActivity(SettingsUi.intent(this, "clip")));
+        page.addView(clipboardEntry, full(16));
+        refreshClipboardEntry();
     }
 
-    private void updateClipboardSettings() {
-        if (photoAccess == null) return;
-        updatingClipboardSettings = true;
-        boolean history = ImageClipboardSettings.enabled(this);
-        boolean capture = ImageClipboardSettings.screenshotsEnabled(this);
-        boolean granted = ImageClipboardSettings.hasFullPhotoAccess(this);
-        imageHistory.setChecked(history);
-        screenshotHistory.setEnabled(history);
-        screenshotHistory.setChecked(capture);
-        photoAccess.setVisibility(history && capture ? View.VISIBLE : View.GONE);
-        photoAccess.setEnabled(!granted);
-        photoAccess.setText(granted ? R.string.tt_photo_access_ready : R.string.tt_photo_access_action);
-        updatingClipboardSettings = false;
-    }
-
-    private void requestPhotoAccess() {
-        String[] permissions = ImageClipboardSettings.photoPermissions();
-        SharedPreferences ui = getPreferences(MODE_PRIVATE);
-        if (ui.getBoolean("requested_photo_access", false)
-                && !shouldShowRequestPermissionRationale(permissions[0])) {
-            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    Uri.fromParts("package", getPackageName(), null)));
-            return;
-        }
-        ui.edit().putBoolean("requested_photo_access", true).apply();
-        requestPermissions(permissions, PHOTO_ACCESS);
-    }
-
-    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
-        super.onRequestPermissionsResult(code, permissions, grants);
-        if (code == PHOTO_ACCESS) {
-            ImageClipboardSettings.refresh(this);
-            updateClipboardSettings();
-        }
+    private void refreshClipboardEntry() {
+        if (clipboardEntry != null) clipboardEntry.setText(ImageClipboardSettings.enabled(this)
+                ? R.string.tt_clipboard_entry_on : R.string.tt_clipboard_entry_off);
     }
 
     private void updateVibrationLabel(TextView amount, SeekBar bar) {

@@ -35,56 +35,40 @@ final class TouchGeometry {
         return key < SHIFT ? String.valueOf(KeyboardPanel.unshiftedLetters(p).charAt(key)) : NAMES[key - SHIFT];
     }
 
-    static final class Shape {
-        float dx, dy, scale = 1;
-        float[] polygon = new float[0];
-        long drawnAt;
-
-        Shape copy() {
-            Shape s = new Shape(); s.dx = dx; s.dy = dy; s.scale = scale; s.polygon = polygon; s.drawnAt = drawnAt;
-            return s;
-        }
-    }
-
     static int nominal(float x, float y) {
         for (int i = 0; i < COUNT; i++) if (CELLS[i].contains(x, y)) return i;
         return -1;
     }
 
-    static int pick(Shape[] shapes, boolean usePolygons, float x, float y) {
-        int raw = nominal(x, y);
-        if (raw < 0) return -1;
-        RectF origin = CELLS[raw];
-        if (Math.abs(x - origin.centerX()) < origin.width() * .18f
-                && Math.abs(y - origin.centerY()) < .18f) return raw;
-        if (usePolygons) {
-            int drawn = -1;
-            for (int i = 0; i < COUNT; i++)
-                if ((drawn < 0 || shapes[i].drawnAt >= shapes[drawn].drawnAt)
-                        && inside(shapes[i].polygon, x, y)) drawn = i;
-            if (drawn >= 0) return drawn;
-        }
-        int best = raw;
-        float bestScore = score(shapes[raw], origin, x, y);
+    /** DOROK Calib 자리 id: 글자 26개는 한글 기본 자모(영어는 같은 자리), 기능키는 SH/BS/SY/LG/EM/SP/DT/EN. */
+    private static final String[] CALIB_COMMANDS = {Calib.SH, Calib.BS, Calib.SY, Calib.LG, Calib.EM, Calib.SP, Calib.DT, Calib.EN};
+    private static final String CALIB_LETTERS = Calib.R1 + Calib.R2 + Calib.R3;
+
+    static String calibId(int key) {
+        if (!valid(key)) return null;
+        return key < SHIFT ? CALIB_LETTERS.substring(key, key + 1) : CALIB_COMMANDS[key - SHIFT];
+    }
+
+    static int fromCalibId(String id) {
+        if (id == null) return -1;
+        int i = id.length() == 1 ? CALIB_LETTERS.indexOf(id) : -1;
+        if (i >= 0) return i;
+        for (int k = 0; k < CALIB_COMMANDS.length; k++) if (CALIB_COMMANDS[k].equals(id)) return SHIFT + k;
+        return -1;
+    }
+
+    private static Calib.Geo geo;
+
+    /** Ext.calibGeo() 대신: 이 앱 쿼티 자판의 키 칸 (글자 키 한 칸 = 1). 순번은 TouchGeometry 순번과 같다. */
+    static Calib.Geo geo() {
+        if (geo != null) return geo;
+        Calib.Geo g = new Calib.Geo();
         for (int i = 0; i < COUNT; i++) {
-            float distance = score(shapes[i], CELLS[i], x, y);
-            if (distance < bestScore) { best = i; bestScore = distance; }
+            RectF r = CELLS[i];
+            g.add(calibId(i), r.left, r.top, r.right, r.bottom, i);
         }
-        return best;
-    }
-
-    private static float score(Shape s, RectF r, float x, float y) {
-        return Math.max(Math.abs(x - r.centerX() - s.dx) / r.width(),
-                Math.abs(y - r.centerY() - s.dy)) / s.scale;
-    }
-
-    private static boolean inside(float[] coordinates, float x, float y) {
-        if (coordinates.length < 6) return false;
-        boolean inside = false;
-        for (int i = 0, j = coordinates.length - 2; i < coordinates.length; j = i, i += 2) {
-            float a = coordinates[i + 1], b = coordinates[j + 1];
-            if ((a > y) != (b > y) && x < (coordinates[j] - coordinates[i]) * (y - a) / (b - a) + coordinates[i]) inside = !inside;
-        }
-        return inside;
+        g.uw = CELLS[0].width();
+        g.uh = CELLS[0].height();
+        return geo = g;
     }
 }

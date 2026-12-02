@@ -21,7 +21,8 @@ import java.util.List;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28)
 public class KeyboardPickerTest {
-    @Test public void packageExposesOneNamedImeWithoutSubtypesAndResolvesItsSettingsActivity() throws Exception {
+    @Test @Config(qualifiers = "ko-rKR")
+    public void packageExposesOneNamedImeWithoutSubtypesAndResolvesItsSettingsActivity() throws Exception {
         Context context = RuntimeEnvironment.getApplication();
         PackageManager packages = context.getPackageManager();
         Intent query = new Intent(InputMethod.SERVICE_INTERFACE).setPackage(context.getPackageName());
@@ -29,10 +30,15 @@ public class KeyboardPickerTest {
         assertEquals(1, services.size());
         InputMethodInfo ime = new InputMethodInfo(context, services.get(0));
         assertEquals(new ComponentName(context, KeyboardService.class), ime.getComponent());
-        assertEquals("ㅠㅜ 키보드", ime.loadLabel(packages).toString());
+        assertEquals("ㅜㅜ키보드", ime.loadLabel(packages).toString());
         assertEquals(0, ime.getSubtypeCount());
         assertEquals(SettingsActivity.class.getName(), ime.getSettingsActivity());
         ComponentName settings = new ComponentName(ime.getPackageName(), ime.getSettingsActivity());
         assertTrue(packages.getActivityInfo(settings, 0).exported);
+    }
+
+    @Test @Config(qualifiers = "en-rUS")
+    public void englishAppNameIsTTKeyboard() {
+        assertEquals("TT Keyboard", RuntimeEnvironment.getApplication().getString(R.string.app_name));
     }
 }

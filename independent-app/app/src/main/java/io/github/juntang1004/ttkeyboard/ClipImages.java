@@ -1,6 +1,7 @@
 package io.github.juntang1004.ttkeyboard;
 
-// Ported from the user-authored keyboard/source implementation at ef84a7c.
+// Ported from the user-authored DOROK 4.3.1 keyboard/source ClipImages.java (a08f1aa; unchanged since ef84a7c).
+// Target additions kept from 0.4: exists/prune, URI-grant revoke, private-editor paste guard, preview fallback.
 
 import android.content.ClipDescription;
 import android.content.ContentProvider;
@@ -21,6 +22,8 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputContentInfo;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
@@ -29,6 +32,7 @@ import java.io.InputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.List;
+import java.util.HashMap;
 import java.util.regex.Pattern;
 
 /**
@@ -44,6 +48,7 @@ public class ClipImages extends ContentProvider {
     private static final String SEG = "img";
     private static final Pattern NAME = Pattern.compile("^[0-9a-f]{64}\\.(png|jpg|gif|webp|heif|avif|bmp)$");
     private static final Object LOCK = new Object();
+    private static final HashMap<String, Integer> pendingSketches = new HashMap<>();
 
     // ---------------- provider ----------------
 
@@ -108,7 +113,7 @@ public class ClipImages extends ContentProvider {
         try (InputStream in = resolver.openInputStream(src)) {
             Uri result = storeStream(ctx, in);
             if (result != null) return result;
-        } catch (FileNotFoundException ignored) {
+        } catch (FileNotFoundException | UnsupportedOperationException ignored) {
             // Some note providers expose their image only as a typed stream.
         }
         String[] types = resolver.getStreamTypes(src, "image/*");
@@ -128,6 +133,16 @@ public class ClipImages extends ContentProvider {
     }
 
     static Uri storeStream(Context ctx, InputStream in) throws IOException {
+        return storeStream(ctx, in, false);
+    }
+
+    static Uri storeSketch(Context ctx, Bitmap bitmap) throws IOException {
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, png)) return null;
+        return storeStream(ctx, new ByteArrayInputStream(png.toByteArray()), true);
+    }
+
+    private static Uri storeStream(Context ctx, InputStream in, boolean sketch) throws IOException {
         if (in == null) return null;
         File dir = dir(ctx);
         if (dir == null) return null;
@@ -179,6 +194,7 @@ public class ClipImages extends ContentProvider {
                     if (!tmp.renameTo(dst)) return null;           // atomic in same dir
                     keep = true;
                 }
+                if (sketch) pendingSketches.merge(name, 1, Integer::sum);
             }
             return canonical(name);
         } finally {
@@ -341,8 +357,47 @@ public class ClipImages extends ContentProvider {
         File file = fileFor(context, uri);
         if (file == null) return;
         synchronized (LOCK) {
+            if (pendingSketches.containsKey(file.getName()) || isPublishedSketch(context, uri)) return;
             context.revokeUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
             file.delete();
+        }
+    }
+
+    static void clear(Context ctx) {
+        File dir = dir(ctx);
+        if (dir == null) return;
+        synchronized (LOCK) {
+            File[] fs = dir.listFiles();
+            String published = publishedSketch(ctx);
+            if (fs != null) for (File f : fs) {
+                String name = f.getName();
+                if (NAME.matcher(name).matches() && !pendingSketches.containsKey(name) && !name.equals(published)) {
+                    ctx.revokeUriPermission(canonical(name), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    f.delete();
+                }
+            }
+        }
+    }
+
+    private static String publishedSketch(Context c) {
+        return c.getSharedPreferences("sketch_clipboard", Context.MODE_PRIVATE).getString("image", null);
+    }
+
+    static boolean isPublishedSketch(Context c, Uri uri) {
+        String name = nameOf(uri);
+        return name != null && name.equals(publishedSketch(c));
+    }
+
+    /** Keep the clipboard's PNG readable independently of history removal or eviction. */
+    static Uri finishSketch(Context c, Uri uri, boolean published) {
+        synchronized (LOCK) {
+            String name = nameOf(uri);
+            pendingSketches.computeIfPresent(name, (key, count) -> count == 1 ? null : count - 1);
+            if (!published) return uri;
+            String previous = publishedSketch(c);
+            c.getSharedPreferences("sketch_clipboard", Context.MODE_PRIVATE)
+                    .edit().putString("image", name).apply();
+            return previous == null ? null : canonical(previous);
         }
     }
 

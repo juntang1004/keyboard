@@ -82,9 +82,7 @@ public class BottomRowImeTest {
         };
         service.onCreateInputMethodInterface().startInput(connection, info);
         panel = (KeyboardPanel) service.onCreateInputView();
-        panel.measure(View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(HEIGHT, View.MeasureSpec.EXACTLY));
-        panel.layout(0, 0, WIDTH, panel.getMeasuredHeight());
+        layoutPanel();
         reads = 0;
         lastStart = field.getSelectionStart();
         lastEnd = field.getSelectionEnd();
@@ -128,6 +126,11 @@ public class BottomRowImeTest {
 
     /** A complete tap at absolute panel coordinates, followed by the editor's selection echo. */
     private void tapAt(float x, float y) {
+        tapBeforePreview(x, y);
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(110, java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
+    private void tapBeforePreview(float x, float y) {
         touch(MotionEvent.ACTION_DOWN, x, y);
         touch(MotionEvent.ACTION_UP, x, y);
         echo();
@@ -168,6 +171,7 @@ public class BottomRowImeTest {
     }
 
     private static View chip(View view) {
+        if (view.getVisibility() != View.VISIBLE) return null;
         CharSequence label = view.getContentDescription();
         if (label != null && "교정 제안 적용".contentEquals(label)) return view;
         if (view instanceof ViewGroup) {
@@ -240,7 +244,7 @@ public class BottomRowImeTest {
         assertEquals("사랑 한글 밥 ", text());
     }
 
-    /** Tap the space bar high enough to be read as the bottom-row letter above it. */
+    /** Tap the space bar just below a bottom-row letter. */
     private void tapSpaceNearLetter(String letter) {
         Rect key = bounds(letter), space = bounds("@space");
         assertNotNull(key);
@@ -288,20 +292,18 @@ public class BottomRowImeTest {
         assertEquals("all four bottom letters were exercised", 4, tested);
     }
 
-    @Test public void everyBottomLetterThatReachesTheSpaceBarFixesAnIntendedLetter() throws Exception {
-        // The user wanted the letter but touched the top edge of the space bar beneath it.
-        String[][] cases = {{"ㅍ", "ㅇㅏ_ㅡㄷㅏ", "아프다"}, {"ㅊ", "ㄱㅣ_ㅏ", "기차"},
-                {"ㅠ", "ㄴ_ㅅㅡ", "뉴스"}, {"ㅜ", "ㄱ_ㄹㅡㅁ", "구름"}};
+    @Test public void topEdgeOfSpaceBarNeverBecomesABottomLetter() throws Exception {
+        String[][] cases = {{"ㅍ", "ㅇㅏ_ㅡㄷㅏ", "아 ㅡ다"}, {"ㅊ", "ㄱㅣ_ㅏ", "기 ㅏ"},
+                {"ㅠ", "ㄴ_ㅅㅡ", "ㄴ 스"}, {"ㅜ", "ㄱ_ㄹㅡㅁ", "ㄱ 름"}};
         int tested = 0;
         for (String[] c : cases) {
             openPlain();
             if (!overlapsSpace(c[0])) continue;
             tested++;
             typeWith(c[1], c[0]);
+            assertNull(chip(panel));
             boundary("space");
             assertEquals("space bar over " + c[0] + " should give " + c[2], c[2] + " ", text());
-            tap("@backspace");
-            assertTrue("undo restores what was typed: " + text(), text().contains(" "));
         }
         assertEquals(4, tested);
     }
@@ -443,6 +445,163 @@ public class BottomRowImeTest {
         typeWith("ㅈㅓㅁㅠㅅㅣㅁ", null);
         boundary("space");
         assertEquals("김치 점심 ", text());
+    }
+
+    @Test public void extraVowelBeforeAParticleKeepsTheDictionaryFormTogether() throws Exception {
+        for (int[] edge : new int[][]{new int[0], {5}}) {
+            openPlain();
+            typeWith("ㄱㅛㅅㅣㄹㅜㅇㅔ", null, edge);
+            assertEquals("교시루에", text());
+            assertNotNull(chip(panel));
+            assertEquals("교실에", ((TextView) chip(panel)).getText().toString());
+            boundary("space");
+            assertEquals("교실에 ", text());
+            tap("@backspace");
+            assertEquals("교시루에 ", text());
+        }
+        openPlain();
+        typeWith("ㄱㅛㅅㅣㄹㅠㅇㅔㅅㅓ", null);
+        boundary("enter");
+        assertEquals("교실에서\n", text());
+        typeWith("ㅎㅏㄹㅜㅇㅔ", null);
+        boundary("space");
+        assertEquals("교실에서\n하루에 ", text());
+    }
+
+    @Test public void isolatedVowelSpaceSlipsCanBeCorrectedThroughoutOneLine() throws Exception {
+        openPlain();
+        typeWith("ㅋㅡㄹㄹㅣㅂㅂㅗㄷㅡㅜㅁㅣㄹㅣㅂㅗㄱㅣ", null);
+        boundary("space");
+        typeWith("ㄷㅏㅅㅣㅜㅎㅏㄴㅂㅓㄴ", null);
+        boundary("space");
+        typeWith("ㅇㅜㅣㅇㅔㅅㅓㅜㅈㅓㄱㅇㅡㄹ", null);
+        tap("@shift");
+        // Android relays out the one-shot shifted row, then the normal row after ㄸ.
+        layoutPanel();
+        tap("ㄸ");
+        layoutPanel();
+        typeWith("ㅐㄴ", null);
+        boundary("enter");
+        typeWith("ㄷㅏㅅㅣㅜㅎㅏㄴㅂㅓㄴ", null, 4);
+        boundary("space");
+        assertEquals("클립보드 미리보기 다시 한번 위에서 적을땐\n다시 한번 ", text());
+    }
+
+    @Test public void sameParticleSplitIsCorrectedTwiceWithoutEnter() throws Exception {
+        openPlain();
+        typeWith("ㅁㅏㅈㅊㅜㅁㅂㅓㅂㅇㅣㅜㅈㅓㄱㅇㅛㅇ", null);
+        boundary("space");
+        assertEquals("맞춤법이 적용 ", text());
+        typeWith("ㅁㅏㅈㅊㅜㅁㅂㅓㅂㅇㅣㅜㅈㅓㄱㅇㅛㅇ", null);
+        boundary("space");
+        assertEquals("맞춤법이 적용 맞춤법이 적용 ", text());
+    }
+
+    @Test public void spaceSuggestionRecoversTheFinalConsonantFromAnAccidentalVowel() throws Exception {
+        for (String vowel : new String[]{"ㅜ", "ㅠ"}) {
+            openPlain();
+            typeWith("ㅁㅏㅈ" + vowel + "ㅊㅜ", null);
+            android.view.View preview = panel.findViewWithTag("@accept");
+            assertEquals(android.view.View.VISIBLE, preview.getVisibility());
+            assertEquals("맞 추", ((android.widget.TextView) preview).getText().toString());
+            typeWith("ㅁ", null);
+            assertEquals(android.view.View.VISIBLE, preview.getVisibility());
+            assertEquals("맞 춤", ((android.widget.TextView) preview).getText().toString());
+            typeWith("ㅂㅓㅂ", null);
+            assertEquals("ㅜ".equals(vowel) ? "마주춤법" : "마쥬춤법", text());
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                    .idleFor(java.time.Duration.ofMillis(120));
+            android.view.View chip = panel.findViewWithTag("@accept");
+            assertEquals(android.view.View.VISIBLE, chip.getVisibility());
+            assertEquals("맞 춤법", ((android.widget.TextView) chip).getText().toString());
+            boundary("space");
+            assertEquals("맞 춤법 ", text());
+        }
+    }
+
+    @Test public void isolatedVowelSplitSurvivesMissingTouchEvidenceWithinTheSameLine() throws Exception {
+        openPlain();
+        typeWith("ㅇㅏㅍㄱㅡㄹㅈㅏ", null);
+        boundary("space");
+        String raw = "ㅁㅔㅁㅗㅈㅏㅇㅇㅡㅣㅜㅇㅣㅁㅣㅈㅣ";
+        for (int count = 1; count <= 2; count++) {
+            for (int i = 0; i < raw.length(); i++) {
+                service.onKey(raw.substring(i, i + 1));
+                echo();
+            }
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                    .idleFor(java.time.Duration.ofMillis(120));
+            android.view.View chip = panel.findViewWithTag("@accept");
+            assertEquals(android.view.View.VISIBLE, chip.getVisibility());
+            assertEquals("메모장의 이미지", ((android.widget.TextView) chip).getText().toString());
+            boundary("space");
+            assertEquals("앞글자 " + "메모장의 이미지 ".repeat(count), text());
+        }
+    }
+
+    @Test public void adjacentBottomRowKeysThatFormACompleteSyllableStayTogether() throws Exception {
+        for (int[] edge : new int[][]{ {}, {2}, {3}, {2, 3} }) {
+            openPlain();
+            typeWith("ㄱㅐㅊㅜㄷㅡㄹㅣㅁ", null, edge);
+            assertEquals("개추드림", text());
+            android.view.View chip = panel.findViewWithTag("@accept");
+            assertEquals(android.view.View.GONE, chip.getVisibility());
+            boundary("space");
+            assertEquals("개추드림 ", text());
+        }
+    }
+
+    @Test public void pasteChipDoesNotFlashBetweenSuccessiveCorrectionPreviews() throws Exception {
+        openPlain();
+        panel.setClipboardChip(new ImageClipboardController.Chip("붙여넣기", null, true));
+        View paste = panel.findViewWithTag("@pasteclip");
+        View correction = panel.findViewWithTag("@accept");
+        assertEquals(View.VISIBLE, paste.getVisibility());
+        typeWith("ㅁㅏㅈㅜㅊㅜ", null);
+        assertEquals("맞 추", ((TextView) correction).getText().toString());
+        assertEquals(View.GONE, paste.getVisibility());
+
+        for (String key : new String[]{"ㅁ", "ㅂ", "ㅓ", "ㅂ"}) {
+            Rect box = bounds(key);
+            assertNotNull(box);
+            tapBeforePreview(box.exactCenterX(), box.exactCenterY());
+            assertEquals("before preview: " + key, View.GONE, paste.getVisibility());
+            if (correction.getVisibility() == View.VISIBLE) assertFalse(correction.isClickable());
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                    .idleFor(java.time.Duration.ofMillis(120));
+            assertEquals("after preview: " + key, View.GONE, paste.getVisibility());
+        }
+        assertEquals("맞 춤법", ((TextView) correction).getText().toString());
+        assertTrue(correction.isClickable());
+        boundary("space");
+        assertEquals("맞 춤법 ", text());
+        assertEquals(View.VISIBLE, paste.getVisibility());
+    }
+
+    private void layoutPanel() {
+        panel.measure(View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(HEIGHT, View.MeasureSpec.EXACTLY));
+        panel.layout(0, 0, WIDTH, panel.getMeasuredHeight());
+    }
+
+    @Test public void twoIsolatedVowelsInOneRunCanBeUndoneTogether() throws Exception {
+        openPlain();
+        typeWith("ㄷㅏㅅㅣㅜㅁㅣㄹㅣㅜㅂㅗㄱㅣ", null);
+        boundary("space");
+        assertEquals("다시 미리 보기 ", text());
+        tap("@backspace");
+        assertEquals("다시ㅜ미리ㅜ보기 ", text());
+    }
+
+    @Test public void repeatedAndTrailingStandaloneVowelsStayIntact() throws Exception {
+        openPlain();
+        typeWith("ㄷㅏㅅㅣㅜㅜㅁㅣㄹㅣ", null);
+        boundary("space");
+        typeWith("ㄷㅏㅅㅣㅠㅠㅁㅣㄹㅣ", null);
+        boundary("space");
+        typeWith("ㄷㅏㅅㅣㅜ", null);
+        boundary("space");
+        assertEquals("다시ㅜㅜ미리 다시ㅠㅠ미리 다시ㅜ ", text());
     }
 
     @Test public void pillowNounAndVerbAreDistinguishedAtTheBoundary() throws Exception {

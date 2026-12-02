@@ -1,5 +1,16 @@
 <resources>
-    <string name="app_name">ㅠㅜ 키보드</string>
+    <string name="tt_phrase_editor_page">문구 편집 · %1$d페이지</string>
+    <string name="tt_phrase_edit">편집</string>
+    <string name="tt_phrase_page">%1$d페이지</string>
+    <string name="tt_phrase_slot">%1$d번 문구</string>
+    <string name="tt_phrase_input_hint">문구 입력</string>
+    <style name="SketchPhotoTheme" parent="AppTheme">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+    <string name="app_name">ㅜㅜ키보드</string>
+    <string name="tt_switch_to_this_keyboard">%1$s로 바꾸기</string>
     <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">#4B3CC8</item>

@@ -29,6 +29,27 @@ public class HangulComposerTest {
     }
 
     @Test
+    public void reopensCommittedInitialsAndSyllablesWithTheirCompoundParts() {
+        HangulComposer composer = new HangulComposer();
+        assertFalse(composer.reopen('ㅏ'));
+        assertFalse(composer.reopen('ㄳ'));
+        assertFalse(composer.reopen(' '));
+        assertTrue(composer.reopen('ㄱ'));
+        assertFalse(composer.reopen('다'));
+        composer.type('ㅏ');
+        assertEquals("가", composer.pending());
+        for (int code = 0xAC00; code <= 0xD7A3; code++) {
+            composer.reset();
+            assertTrue(composer.reopen((char) code));
+            assertEquals(String.valueOf((char) code), composer.pending());
+        }
+        composer.reset();
+        assertTrue(composer.reopen('닭'));
+        assertEquals("달", composer.type('ㅏ'));
+        assertEquals("가", composer.pending());
+    }
+
+    @Test
     public void composesEverySyllableFromItsKeystrokes() {
         assertEquals(21, VOWEL_KEYS.length);
         assertEquals(28, FINAL_KEYS.length);

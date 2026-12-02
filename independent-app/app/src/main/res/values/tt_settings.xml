@@ -27,16 +27,12 @@
     <string name="tt_height_value">자판 높이 %1$d%%</string>
     <string name="tt_number_row">숫자줄 표시</string>
     <string name="tt_key_feedback">키 입력 반응</string>
-    <string name="tt_image_clipboard_settings">이미지 클립보드</string>
-    <string name="tt_image_history_setting">복사한 이미지 보관</string>
-    <string name="tt_screenshot_history_setting">새 스크린샷도 보관</string>
-    <string name="tt_photo_access_action">스크린샷 사진 접근 허용</string>
-    <string name="tt_photo_access_ready">새 스크린샷 보관 중</string>
-    <string name="tt_photo_access_note">메모 등에서 복사한 이미지를 키보드에 보관합니다. 캡처한 화면도 자동으로 보관하려면 사진 전체 접근을 허용하세요.</string>
-    <string name="tt_image_paste_unavailable">이 입력란에 이미지를 붙여넣을 수 없어요.</string>
-    <item type="id" name="tt_image_history_switch"/>
-    <item type="id" name="tt_screenshot_history_switch"/>
-    <item type="id" name="tt_photo_access_button"/>
+    <string name="tt_clip_paste_unavailable">이 입력칸에 붙여넣을 수 없어요.</string>
+    <string name="tt_clipboard_title">클립보드</string>
+    <string name="tt_clipboard_entry_on">클립보드 · 복사 기록 켜짐</string>
+    <string name="tt_clipboard_entry_off">클립보드 · 꺼짐</string>
+    <item type="id" name="tt_clipboard_entry"/>
+    <string name="tt_toolbar_options">툴바 버튼</string>
     <string name="tt_key_sound">입력 소리</string>
     <string name="tt_vibration_strength">진동 세기</string>
     <string name="tt_vibration_value">진동 세기 %1$d%%</string>
@@ -54,4 +50,5 @@
     <item type="id" name="tt_vibration_strength_slider"/>
     <item type="id" name="tt_theme_button"/>
     <item type="id" name="tt_setup_action"/>
+    <string name="tt_settings_version">버전 %1$s</string>
 </resources>

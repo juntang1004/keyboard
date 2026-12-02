@@ -181,6 +181,35 @@ public class FastTypingTest {
         assertEquals(expected.length(), editor.getSelectionEnd());
     }
 
+    @Test public void swipingAcrossAKeyMovesCaretAndSuppressesTheTappedLetter() {
+        editor.setText("0123456789");
+        editor.setSelection(8);
+        service.get().onUpdateSelection(0, 0, 8, 8, -1, -1);
+        PointF start = center("ㅓ");
+        down(7, start);
+        points.set(0, new PointF(start.x - panel.getWidth() * .26f, start.y));
+        send(MotionEvent.ACTION_MOVE, 0);
+        up(7);
+        advance(100);
+        assertEquals("0123456789", editor.getText().toString());
+        assertEquals(7, editor.getSelectionStart());
+    }
+
+    @Test public void holdingDeleteReachesTheOriginalWordAndDeleteAllStages() {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < 400; i++) text.append("단어 ");
+        editor.setText(text);
+        editor.setSelection(text.length());
+        service.get().onUpdateSelection(0, 0, text.length(), text.length(), -1, -1);
+        down(3, center("지우기"));
+        advance(5000);
+        int remaining = editor.length();
+        assertTrue("intermediate deletion keeps part of the field", remaining > 0 && remaining < text.length());
+        advance(3600);
+        up(3);
+        assertOutput("");
+    }
+
     private void tap(String name) {
         down(2, center(name));
         up(2);

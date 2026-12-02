@@ -8,7 +8,7 @@ import java.util.function.LongSupplier;
 /**
  * Key handling and editor transactions, independent of Android classes so it runs as a JVM test.
  * State kept here is limited to the current composing syllable, page/shift flags, integer editor
- * flags and whether a selection exists. Editor text is never read or stored.
+ * flags and whether a selection exists. An eligible editor can reopen its preceding syllable.
  */
 final class EditorAdapter {
     /** Narrow editor surface. Implementations must tolerate a missing connection. */
@@ -19,6 +19,10 @@ final class EditorAdapter {
         boolean setComposing(String text);
         /** commitText(text, 1): replaces the composing region, or the selection if none. */
         boolean commit(String text);
+        /** Returns the absolute start of a previous character reopened as a composing region. */
+        default int reopenPrevious(HangulComposer composing, int expectedCaret, boolean deleting) { return -1; }
+        /** Reopens the two adjacent characters just produced by moving a final consonant. */
+        default int reopenSplit(String expected, int expectedCaret) { return -1; }
         /** Replace only the IME's own last committed password syllable, inside a batch. */
         boolean replaceOwned(int start, int end, String text);
         void finishComposing();
@@ -60,6 +64,9 @@ final class EditorAdapter {
     // Absolute UTF-16 offsets only. No existing editor text is inspected, including passwords.
     private int caret = -1;
     private int pendingStart = -1;
+    private String splitPrefix = "";
+    private char beforeSplit;
+    private final java.util.ArrayDeque<Integer> unacknowledgedEnds = new java.util.ArrayDeque<>();
     private boolean passwordRangeConfirmed;
     // At most the keystrokes of one unfinished syllable while a new masked cell is unconfirmed.
     private final StringBuilder waitingJamo = new StringBuilder(5);
@@ -81,6 +88,7 @@ final class EditorAdapter {
     boolean capsLocked() { return capsLock; }
     boolean composing() { return !composer.isEmpty(); }
     int caretPosition() { return caret; }
+    int composingStart() { return pendingStart; }
     boolean hasSelection() { return selection; }
     boolean entersNewline() {
         return enterAction == EditorPolicy.ENTER_NEWLINE && !raw && EditorPolicy.multiLine(inputType);
@@ -120,11 +128,13 @@ final class EditorAdapter {
 
     /** Called from onFinishInputView/onFinishInput, before IME switching and settings. */
     void flush() {
+        unacknowledgedEnds.clear();
         boolean finishSpan = !password && !composer.isEmpty();
         String undelivered = waitingJamo.toString();
         waitingJamo.setLength(0);
         passwordRangeConfirmed = false;
         composer.reset();
+        splitPrefix = "";
         pendingStart = -1;
         if (finishSpan) editor.finishComposing();
         if (!undelivered.isEmpty()) {
@@ -137,6 +147,14 @@ final class EditorAdapter {
         flush();
         selection = false;
         caret = -1;
+    }
+
+    /** A remote editor can acknowledge the previous composing syllable after the next one is shown. */
+    boolean consumeEarlierComposingSelection(int start, int end, int spanStart, int spanEnd) {
+        if (start != end || end < 1 || spanEnd != end || spanStart != end - 1
+                || !unacknowledgedEnds.contains(end)) return false;
+        while (unacknowledgedEnds.removeFirst() != end) { /* discard earlier acknowledged spans */ }
+        return !composer.isEmpty() && end < caret;
     }
 
     /** Mirrors onUpdateSelection. Drops composition when the cursor leaves the composing region. */
@@ -277,8 +295,19 @@ final class EditorAdapter {
         return true;
     }
 
+    private void reopenPreviousHangul(boolean deleting) {
+        if (page != Page.KOREAN || password || selection || caret == 0 || !composer.isEmpty()) return;
+        int start = editor.reopenPrevious(composer, caret, deleting);
+        if (start >= 0) {
+            pendingStart = start;
+            caret = start + 1;
+        }
+    }
+
     private void typeJamo(char key) {
+        reopenPreviousHangul(false);
         int start = pendingStart >= 0 ? pendingStart : caret;
+        String before = composer.pending();
         String done = composer.type(key);
         String pending = composer.pending();
         if (password) {
@@ -317,6 +346,9 @@ final class EditorAdapter {
                 return;
             }
             start = following(start, done);
+            boolean split = before.length() == 1 && !before.equals(done);
+            splitPrefix = split ? done : "";
+            if (split) beforeSplit = before.charAt(0);
         }
         displayPending(pending, start);
     }
@@ -325,9 +357,15 @@ final class EditorAdapter {
         if (editor.setComposing(text)) {
             pendingStart = start;
             caret = following(start, text);
+            if (start >= 0 && text.length() == 1 && (unacknowledgedEnds.isEmpty()
+                    || unacknowledgedEnds.peekLast() != caret)) {
+                if (unacknowledgedEnds.size() == 32) unacknowledgedEnds.removeFirst();
+                unacknowledgedEnds.addLast(caret);
+            }
         } else {
             // Plain-text editors may accept commits while rejecting composing spans.
             composer.reset();
+            splitPrefix = "";
             pendingStart = -1;
             caret = editor.commit(text) ? following(start, text) : -1;
         }
@@ -356,20 +394,36 @@ final class EditorAdapter {
                 flush();
                 caret = -1;
                 editor.deleteBackward();
-            } else if (composer.backspace()) {
-                String rest = composer.pending();
-                if (rest.isEmpty()) {
-                    caret = editor.commit("") ? pendingStart : -1;
-                    pendingStart = -1;
-                } else displayPending(rest, pendingStart);
             } else {
-                caret = -1;
-                editor.deleteBackward();
+                reopenPreviousHangul(true);
+                String before = composer.pending();
+                if (composer.backspace()) {
+                    String rest = composer.pending();
+                    if (rest.isEmpty()) {
+                        caret = editor.commit("") ? pendingStart : -1;
+                        pendingStart = -1;
+                    } else if (!restoreVowelSplit(before, rest)) displayPending(rest, pendingStart);
+                } else {
+                    caret = -1;
+                    editor.deleteBackward();
+                }
             }
         } finally {
             editor.endBatch();
         }
         selection = false;
+    }
+
+    private boolean restoreVowelSplit(String beforeDelete, String rest) {
+        if (splitPrefix.isEmpty() || rest.length() != 1 || !HangulComposer.isJamo(rest.charAt(0))) return false;
+        int start = editor.reopenSplit(splitPrefix + beforeDelete, caret);
+        splitPrefix = "";
+        if (start < 0) return false;
+        composer.reset();
+        composer.reopen(beforeSplit);
+        unacknowledgedEnds.clear();
+        displayPending(composer.pending(), start);
+        return true;
     }
 
     private void enter() {

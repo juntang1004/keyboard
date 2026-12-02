@@ -3,15 +3,23 @@ package io.github.juntang1004.ttkeyboard;
 import static org.junit.Assert.*;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Rect;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.os.Vibrator;
+import android.provider.Settings;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.ImageButton;
+import android.widget.GridView;
+import android.widget.PopupWindow;
 import android.widget.TextView;
 
 import org.junit.After;
@@ -26,6 +34,8 @@ import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.annotation.LooperMode;
 import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.shadows.ShadowVibrator;
+import org.robolectric.util.ReflectionHelpers;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -38,8 +48,8 @@ import java.util.concurrent.TimeUnit;
 @LooperMode(LooperMode.Mode.PAUSED)
 public class KeyboardFieldLayoutTest {
     private static final String[][] SYMBOL_ROWS = {
-            {"+×÷=/_<>[]", "!@#$%^&*()", "-'\":;,?"},
-            {"`~\\|{}€£¥₩", "°•○●□■♤♡♢♧", "☆▪¤《》¡¿"}
+            {"%=&·*_+-<>", "!@#:;^/()", "'\"~♡.,?"},
+            {"≠₩÷×$¥|\\{}", "○●□■※☆★[]", "←↑↓→↔≪≫"}
     };
     private static final int[] BOTTOM_PER_THOUSAND = {128, 104, 104, 408, 104, 152};
     private final List<String> requests = new ArrayList<>();
@@ -171,6 +181,40 @@ public class KeyboardFieldLayoutTest {
         }
     }
 
+    @Test public void toolbarUsesOriginalToolOrderAndSwitchesTheMiddleChipOnTap() {
+        panel.setPrivateField(false);
+        show(EditorPolicy.Page.KOREAN);
+        ViewGroup bar = (ViewGroup) panel.getChildAt(0);
+        List<String> commands = new ArrayList<>();
+        for (int i = 0; i < bar.getChildCount(); i++) {
+            View child = bar.getChildAt(i);
+            if (child.getVisibility() != View.VISIBLE) continue;
+            commands.add(child.getTag() == null ? "chips" : (String) child.getTag());
+        }
+        assertEquals(Arrays.asList("@tool:edit", "@tool:phrases", "@clipboard", "@tool:sketch", "chips",
+                "@voice", "@left", "@right", "@settings"), commands);
+        panel.setClipboardChip(new ImageClipboardController.Chip("붙여넣기", null, true));
+        measure(360, 740);
+        View copy = bar.findViewWithTag("@pasteclip"), fix = bar.findViewWithTag("@accept");
+        assertEquals(View.VISIBLE, copy.getVisibility());
+        panel.setSuggestion("국 가");
+        measure(360, 740);
+        assertEquals(View.GONE, copy.getVisibility());
+        assertEquals(copy.getParent(), fix.getParent());
+        assertEquals("국 가", ((TextView) fix).getText().toString());
+        Rect bounds = new Rect();
+        fix.getDrawingRect(bounds);
+        panel.offsetDescendantRectToMyCoords(fix, bounds);
+        tapRootAt(bounds.exactCenterX(), bounds.exactCenterY());
+        assertEquals(Collections.singletonList("@accept"), requests);
+        panel.setSuggestion(null);
+        measure(360, 740);
+        copy.getDrawingRect(bounds);
+        panel.offsetDescendantRectToMyCoords(copy, bounds);
+        tapRootAt(bounds.exactCenterX(), bounds.exactCenterY());
+        assertEquals(Arrays.asList("@accept", "@pasteclip"), requests);
+    }
+
     @Test public void adjacentKoreanAndEnglishKeysKeepTheirOwnSideOfTheHitBoundary() {
         panel.setPrivateField(false);
         for (boolean korean : new boolean[] {true, false}) {
@@ -266,12 +310,18 @@ public class KeyboardFieldLayoutTest {
                         EditorPolicy.Page.KOREAN, EditorPolicy.Page.ENGLISH,
                         EditorPolicy.Page.SYMBOLS, EditorPolicy.Page.EMOJI}) {
                     showAt(page, width, height);
+                    if (page == EditorPolicy.Page.EMOJI) {
+                        assertEquals(reference[0], panel.getHeight());
+                        assertNotNull(find(panel, "이모지 닫기"));
+                        continue;
+                    }
                     assertArrayEquals(page.name(), reference, rowEdges());
-                    assertGridAndBottom(page);
+                    assertGridAndBottom();
                     if (digits) assertEquals("1234567890", printableRow(1));
                     if (page == EditorPolicy.Page.SYMBOLS) {
                         for (int side = 0; side < 2; side++) {
                             assertArrayEquals(reference, rowEdges());
+                            assertEquals((side + 1) + "/2", ((TextView) find(panel, "기호 페이지 전환")).getText());
                             for (int i = 0; i < 3; i++) {
                                 assertEquals("symbol page " + (side + 1) + ", row " + (i + 1),
                                         SYMBOL_ROWS[side][i], symbolRow(i));
@@ -298,7 +348,7 @@ public class KeyboardFieldLayoutTest {
         return positions;
     }
 
-    private void assertGridAndBottom(EditorPolicy.Page page) {
+    private void assertGridAndBottom() {
         int first = panel.getChildCount() - 4;
         ViewGroup top = (ViewGroup) panel.getChildAt(first);
         assertEquals(10, top.getChildCount());
@@ -306,15 +356,10 @@ public class KeyboardFieldLayoutTest {
             assertEquals(top.getWidth() * i / 10.0, top.getChildAt(i).getLeft(), 2.0);
         }
         ViewGroup middle = (ViewGroup) panel.getChildAt(first + 1);
-        if (page == EditorPolicy.Page.SYMBOLS) {
-            assertEquals(10, middle.getChildCount());
-            assertEquals(0, middle.getChildAt(0).getLeft());
-        } else {
-            assertEquals(11, middle.getChildCount());
-            assertFalse(middle.getChildAt(0).isClickable());
-            assertEquals(middle.getWidth() * .44 / 9.88, middle.getChildAt(1).getLeft(), 2.0);
-            assertEquals(middle.getWidth() * 9.44 / 9.88, middle.getChildAt(9).getRight(), 2.0);
-        }
+        assertEquals(11, middle.getChildCount());
+        assertFalse(middle.getChildAt(0).isClickable());
+        assertEquals(middle.getWidth() * .44 / 9.88, middle.getChildAt(1).getLeft(), 2.0);
+        assertEquals(middle.getWidth() * 9.44 / 9.88, middle.getChildAt(9).getRight(), 2.0);
         ViewGroup third = (ViewGroup) panel.getChildAt(first + 2);
         assertEquals(9, third.getChildCount());
         assertEquals(third.getWidth() * 1.44 / 9.88, third.getChildAt(0).getWidth(), 2.0);
@@ -335,8 +380,7 @@ public class KeyboardFieldLayoutTest {
                     bottom.getWidth() * accumulated / 1000.0, right, 3.0);
         }
         assertEquals(bottom.getWidth(), right);
-        assertEquals(page == EditorPolicy.Page.EMOJI ? "이모지 닫기" : "이모지 자판",
-                bottom.getChildAt(2).getContentDescription());
+        assertEquals("이모지 자판", bottom.getChildAt(2).getContentDescription());
         assertEquals("공백", bottom.getChildAt(3).getContentDescription());
         assertEquals(".", bottom.getChildAt(4).getContentDescription());
         assertEquals("엔터, 완료", bottom.getChildAt(5).getContentDescription());
@@ -354,8 +398,8 @@ public class KeyboardFieldLayoutTest {
 
     private String symbolRow(int index) {
         ViewGroup row = (ViewGroup) panel.getChildAt(panel.getChildCount() - 4 + index);
-        int first = index == 2 ? 1 : 0;
-        int last = row.getChildCount() - (index == 2 ? 1 : 0);
+        int first = index == 0 ? 0 : 1;
+        int last = row.getChildCount() - (index == 0 ? 0 : 1);
         StringBuilder labels = new StringBuilder();
         for (int i = first; i < last; i++) {
             View key = row.getChildAt(i);
@@ -368,7 +412,7 @@ public class KeyboardFieldLayoutTest {
 
     @Test public void accessibilityLongPressEntersEveryDigitWhenNumberRowIsHidden() {
         for (EditorPolicy.Page page : new EditorPolicy.Page[] {EditorPolicy.Page.KOREAN,
-                EditorPolicy.Page.ENGLISH, EditorPolicy.Page.SYMBOLS, EditorPolicy.Page.EMOJI}) {
+                EditorPolicy.Page.ENGLISH, EditorPolicy.Page.SYMBOLS}) {
             for (boolean numbers : new boolean[] {false, true}) {
                 KeyboardOptions.setNumberRow(activity.get(), numbers);
                 show(page);
@@ -388,20 +432,225 @@ public class KeyboardFieldLayoutTest {
         for (int i = 0; i < 10; i++) {
             View key = first.getChildAt(i);
             String digit = Integer.toString((i + 1) % 10);
-            assertEquals(!numbers, key.isLongClickable());
-            if (numbers) continue;
             AccessibilityNodeInfo node = key.createAccessibilityNodeInfo();
-            boolean namedAction = false;
+            int digitAction = 0;
             for (AccessibilityNodeInfo.AccessibilityAction action : node.getActionList()) {
-                if (action.getId() == AccessibilityNodeInfo.ACTION_LONG_CLICK
-                        && ("숫자 " + digit + " 입력").equals(action.getLabel())) namedAction = true;
+                if (("숫자 " + digit + " 입력").equals(action.getLabel())) digitAction = action.getId();
             }
             node.recycle();
-            assertTrue("accessible digit " + digit, namedAction);
+            assertEquals("accessible digit " + digit, !numbers, digitAction != 0);
+            if (numbers) continue;
             requests.clear();
-            assertTrue(key.performAccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, null));
+            assertTrue(key.performAccessibilityAction(digitAction, null));
             assertEquals(Collections.singletonList(digit), requests);
         }
+    }
+
+    @Test public void heldKeysCommitOnlyOnReleaseAndSlideChoosesNextAlternative() {
+        KeyboardOptions.setNumberRow(activity.get(), true);
+        showAt(EditorPolicy.Page.KOREAN, 360, 740);
+        ShadowLooper clock = Shadows.shadowOf(Looper.getMainLooper());
+        Rect key = new Rect();
+        for (String glyph : new String[]{"ㅁ", "ㅊ", "ㅌ"}) {
+            View view = find(panel, glyph);
+            assertNotNull(view);
+            view.getDrawingRect(key);
+            panel.offsetDescendantRectToMyCoords(view, key);
+            float x = key.exactCenterX(), y = key.exactCenterY();
+            long down = SystemClock.uptimeMillis();
+            requests.clear();
+            sendMotion(panel, down, MotionEvent.ACTION_DOWN, x, y);
+            clock.idleFor(TouchPointers.alternateHoldDelayMillis(), TimeUnit.MILLISECONDS);
+            drawAlternatePopup();
+            assertTrue(requests.isEmpty());
+            if ("ㅊ".equals(glyph)) {
+                x += 39;
+                sendMotion(panel, down, MotionEvent.ACTION_MOVE, x, y);
+            }
+            sendMotion(panel, down, "ㅌ".equals(glyph) ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_UP, x, y);
+            assertEquals("ㅌ".equals(glyph) ? Collections.emptyList()
+                    : Collections.singletonList("ㅊ".equals(glyph) ? "`" : "!"), requests);
+        }
+    }
+
+    @Test public void popupFirstFrameEnablesAlternativeAndStartsVibration() {
+        KeyboardOptions.setNumberRow(activity.get(), true);
+        KeyboardOptions.setVibrationStrength(activity.get(), 50);
+        Settings.System.putInt(activity.get().getContentResolver(), Settings.System.HAPTIC_FEEDBACK_ENABLED, 1);
+        ShadowVibrator motor = Shadows.shadowOf(activity.get().getSystemService(Vibrator.class));
+        motor.setHasVibrator(true);
+        showAt(EditorPolicy.Page.ENGLISH, 360, 740);
+        View key = find(panel, "s");
+        Rect bounds = new Rect();
+        key.getDrawingRect(bounds);
+        panel.offsetDescendantRectToMyCoords(key, bounds);
+        float x = bounds.exactCenterX(), y = bounds.exactCenterY();
+        ShadowLooper clock = Shadows.shadowOf(Looper.getMainLooper());
+        long delay = TouchPointers.alternateHoldDelayMillis();
+
+        long down = SystemClock.uptimeMillis();
+        sendMotion(panel, down, MotionEvent.ACTION_DOWN, x, y);
+        panel.postDelayed(() -> {
+            assertNotNull(alternatePopup());
+            assertFalse(panel.alternatesReady());
+            assertFalse(motor.isVibrating());
+            sendMotion(panel, down, MotionEvent.ACTION_UP, x, y);
+        }, delay);
+        clock.idleFor(delay, TimeUnit.MILLISECONDS);
+        assertEquals(Collections.singletonList("s"), requests);
+        assertNull(alternatePopup());
+
+        requests.clear();
+        clock.idleFor(50, TimeUnit.MILLISECONDS);
+        measure(360, 740);
+        long nextDown = SystemClock.uptimeMillis();
+        sendMotion(panel, nextDown, MotionEvent.ACTION_DOWN, x, y);
+        clock.idleFor(delay - 1, TimeUnit.MILLISECONDS);
+        assertNull(alternatePopup());
+        clock.idleFor(1, TimeUnit.MILLISECONDS);
+        assertFalse(panel.alternatesReady());
+        assertFalse(motor.isVibrating());
+        drawAlternatePopup();
+        assertTrue(panel.alternatesReady());
+        assertTrue(motor.isVibrating());
+        assertTrue(requests.isEmpty());
+        clock.idleFor(50, TimeUnit.MILLISECONDS);
+        assertFalse(motor.isVibrating());
+        sendMotion(panel, nextDown, MotionEvent.ACTION_UP, x, y);
+        assertEquals(Collections.singletonList("@"), requests);
+        assertFalse(motor.isVibrating());
+    }
+
+    @Test public void numberRowMatchesLetterSizeAndAlternatesFollowNewSymbolPositions() {
+        KeyboardOptions.setNumberRow(activity.get(), true);
+        for (EditorPolicy.Page page : new EditorPolicy.Page[]{EditorPolicy.Page.KOREAN, EditorPolicy.Page.ENGLISH}) {
+            showAt(page, 360, 740);
+            boolean korean = page == EditorPolicy.Page.KOREAN;
+            String middle = korean ? "ㅁㄴㅇㄹㅎㅗ" : "asdfgh";
+            String bottom = korean ? "ㅍㅠㅜ" : "vbn";
+            TextView digit = (TextView) find(panel, "1");
+            TextView letter = (TextView) find(panel, korean ? "ㅂ" : "q");
+            assertEquals(letter.getTextSize(), digit.getTextSize(), 0f);
+            requests.clear();
+            String top = korean ? "ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ" : "qwertyuiop";
+            for (char glyph : (top + middle + bottom).toCharArray()) {
+                View key = find(panel, String.valueOf(glyph));
+                assertTrue(key.performAccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, null));
+            }
+            assertEquals(Arrays.asList("%", "=", "&", "·", "*", "_", "+", "-", "<", ">",
+                    "!", "@", "#", ":", ";", "^", "♡", ".", ","), requests);
+        }
+    }
+
+    @Test public void firstTapAfterReturningToHangulAcceptsTheLeftEdgeOfMieum() {
+        showAt(EditorPolicy.Page.SYMBOLS, 360, 740);
+        panel.setVisibility(View.GONE);
+        panel.cancelKeyRepeats();
+        panel.setVisibility(View.VISIBLE);
+        showAt(EditorPolicy.Page.KOREAN, 360, 740);
+        View key = find(panel, "ㅁ");
+        Rect bounds = new Rect();
+        key.getDrawingRect(bounds);
+        panel.offsetDescendantRectToMyCoords(key, bounds);
+
+        long down = SystemClock.uptimeMillis();
+        sendMotion(panel, down, MotionEvent.ACTION_DOWN, bounds.left - 3, bounds.exactCenterY());
+        sendMotion(panel, down, MotionEvent.ACTION_UP, bounds.left - 3, bounds.exactCenterY());
+        assertEquals(Collections.singletonList("ㅁ"), requests);
+    }
+
+    @Test public void shiftAndEmojiTabsUseTheSameLightSelectionColor() {
+        KeyboardOptions.setTheme(activity.get(), KeyboardOptions.LIGHT);
+        panel.show(EditorPolicy.Page.KOREAN, true, false, "완료", false);
+        measure(360, 740);
+        View shift = find(panel, "쌍자음 전환, 한 번 켜짐");
+        RippleDrawable shiftFace = (RippleDrawable) ((InsetDrawable) shift.getBackground()).getDrawable();
+        int shiftColor = ((GradientDrawable) shiftFace.getDrawable(0)).getColor().getDefaultColor();
+        assertEquals(0xffdcd3f7, shiftColor);
+
+        showAt(EditorPolicy.Page.EMOJI, 360, 740);
+        View keyboard = find(panel, "이모지 닫기");
+        assertTrue(keyboard instanceof ImageButton);
+        View recent = find(panel, "최근 사용");
+        assertTrue(recent instanceof ImageButton);
+        assertTrue(recent.performClick());
+        assertTrue(recent.isSelected());
+        RippleDrawable emojiFace = (RippleDrawable) recent.getBackground();
+        assertEquals(shiftColor, ((GradientDrawable) emojiFace.getDrawable(0)).getColor().getDefaultColor());
+        assertTrue(keyboard.performClick());
+        assertEquals(Collections.singletonList("@emoji"), requests);
+    }
+
+    private PopupWindow alternatePopup() {
+        AlternateKeys alternates = ReflectionHelpers.getField(panel, "alternateKeys");
+        return ReflectionHelpers.getField(alternates, "popup");
+    }
+
+    private void drawAlternatePopup() {
+        PopupWindow popup = alternatePopup();
+        assertNotNull(popup);
+        View content = popup.getContentView();
+        int width = popup.getWidth(), height = popup.getHeight();
+        content.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        content.layout(0, 0, width, height);
+        Bitmap frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        content.draw(new Canvas(frame));
+        frame.recycle();
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void emojiGridPagesHorizontallyAndVerticalScrollStaysInCategory() {
+        panel.setPrivateField(false);
+        showAt(EditorPolicy.Page.EMOJI, 360, 740);
+        View smileys = find(panel, "스마일"), people = find(panel, "사람");
+        GridView grid = findGrid(panel);
+        assertNotNull(grid);
+        assertTrue(smileys.isSelected());
+        assertEquals("😀", grid.getItemAtPosition(0));
+        assertTrue(grid.getCount() > 25);
+        grid.setSelection(grid.getCount() - 1);
+        measure(360, 740);
+        swipe(grid, 155, 100, 155, 38);
+        assertTrue(smileys.isSelected());
+        swipe(grid, 160, 75, 60, 75);
+        assertTrue(people.isSelected());
+        measure(360, 740);
+        View cell = grid.getChildAt(0);
+        assertNotNull(cell);
+        Object emoji = grid.getItemAtPosition(0);
+        grid.performItemClick(cell, 0, 0);
+        assertEquals(Collections.singletonList(emoji), requests);
+        swipe(grid, 60, 75, 160, 75);
+        assertTrue(smileys.isSelected());
+        press("깃발");
+        swipe(grid, 160, 75, 60, 75);
+        assertTrue(find(panel, "깃발").isSelected());
+    }
+
+    private GridView findGrid(View view) {
+        if (view instanceof GridView) return (GridView) view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                GridView child = findGrid(group.getChildAt(i));
+                if (child != null) return child;
+            }
+        }
+        return null;
+    }
+
+    private void swipe(View view, float x, float y, float endX, float endY) {
+        long down = SystemClock.uptimeMillis();
+        sendMotion(view, down, MotionEvent.ACTION_DOWN, x, y);
+        sendMotion(view, down, MotionEvent.ACTION_MOVE, endX, endY);
+        sendMotion(view, down, MotionEvent.ACTION_UP, endX, endY);
+    }
+
+    private void sendMotion(View view, long down, int action, float x, float y) {
+        MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0);
+        try { view.dispatchTouchEvent(event); }
+        finally { event.recycle(); }
     }
 
     private void showAt(EditorPolicy.Page page, int width, int height) {
@@ -428,7 +677,8 @@ public class KeyboardFieldLayoutTest {
             assertNotNull(arrow);
             long down = SystemClock.uptimeMillis();
             touch(arrow, MotionEvent.ACTION_DOWN, down);
-            clock.idleFor(ViewConfiguration.getLongPressTimeout() + 180L, TimeUnit.MILLISECONDS);
+            assertEquals(Collections.singletonList(commands[i]), requests);
+            clock.idleFor(445L, TimeUnit.MILLISECONDS);
             assertEquals(Collections.nCopies(3, commands[i]), requests);
             panel.cancelKeyRepeats();
             clock.idleFor(450, TimeUnit.MILLISECONDS);

@@ -5,8 +5,10 @@ import android.content.SharedPreferences;
 
 import java.text.Normalizer;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 /**
@@ -31,6 +33,7 @@ final class TypingOptions {
     private static final String SUGGESTIONS = "suggestions";
     private static final String AUTO_CORRECT = "auto_correct";
     private static final String PERSONAL_AUTO = "personal_rule_auto";
+    private static final String EXCLUDED_RECOMMENDATIONS = "excluded_recommendations";
     private static final Object LOCK = new Object();
 
     private TypingOptions() {}
@@ -70,6 +73,19 @@ final class TypingOptions {
 
     static void setPersonalRulesEnabled(Context context, boolean enabled) {
         prefs(context).edit().putBoolean(PERSONAL_AUTO, enabled).apply();
+    }
+
+    static Set<String> excludedRecommendations(Context context) {
+        return new HashSet<>(prefs(context).getStringSet(EXCLUDED_RECOMMENDATIONS, Collections.emptySet()));
+    }
+
+    static void setRecommendationEnabled(Context context, String from, boolean enabled) {
+        synchronized (LOCK) {
+            Set<String> excluded = excludedRecommendations(context);
+            if (enabled) excluded.remove(from);
+            else excluded.add(from);
+            prefs(context).edit().putStringSet(EXCLUDED_RECOMMENDATIONS, excluded).apply();
+        }
     }
 
     /** Snapshot copy of valid rules sorted by source text; never null, never live. */

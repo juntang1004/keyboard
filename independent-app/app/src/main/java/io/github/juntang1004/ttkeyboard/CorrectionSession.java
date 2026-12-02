@@ -2,45 +2,128 @@ package io.github.juntang1004.ttkeyboard;
 
 import android.content.Context;
 import android.os.SystemClock;
+import android.view.inputmethod.ExtractedText;
+import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
-import io.github.juntang1004.ttkeyboard.engine.HangulComposer;
 import io.github.juntang1004.ttkeyboard.engine.TypoEngine;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** An in-memory window of keys typed in the current ordinary text field. */
 final class CorrectionSession {
     private static final int MAX_KEYS = 64;
+    private static final long DOUBLE_SPACE_MILLIS = 500;
     private final StringBuilder keys = new StringBuilder();
     private final Map<Integer, String> neighbors = new HashMap<>();
-    private final LearnedTypos.Tracker learning = new LearnedTypos.Tracker();
+    private final FixLearn learning = new FixLearn();
     private Context context;
     private int awaitedDeleteCaret = -1;
-    private boolean edited, personalAuto;
+    private boolean edited, retyping;
     private SpellBook.Match spelling, undoSpelling;
     private List<String> matchedRules = Collections.emptyList();
     private Map<String, String> rules = Collections.emptyMap();
+    private Map<String, String> automaticRules = Collections.emptyMap();
+    private Set<String> excludedRecommendations = Collections.emptySet();
     private boolean suggestions, automatic, overflow;
     private int start = -1;
     private final DorokTypo dorok = new DorokTypo();
+    private final android.os.Handler previewHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private Runnable pendingPreview;
+    private String pendingLabel;
+    private boolean combined, pendingCombined;
+    private boolean holdCorrectionSlot;
+    private boolean pendingBoundary;
+    private Runnable onPreview;
+    private String appliedLabel;
+    private final Runnable clearApplied = () -> {
+        appliedLabel = null;
+        if (onPreview != null) onPreview.run();
+    };
+
+    String appliedLabel() { return appliedLabel; }
+    String pendingLabel() { return pendingLabel; }
+    boolean holdsCorrectionSlot() { return holdCorrectionSlot; }
+    boolean combinedPreview() { return label() != null ? combined : pendingCombined; }
+
+    private void showApplied(String label) {
+        previewHandler.removeCallbacks(clearApplied);
+        appliedLabel = label;
+        previewHandler.postDelayed(clearApplied, 300);
+    }
+
+    private void hideApplied() {
+        previewHandler.removeCallbacks(clearApplied);
+        appliedLabel = null;
+    }
+
+    void setOnPreview(Runnable listener) { onPreview = listener; }
+
+    private void cancelPreview() {
+        pendingLabel = null;
+        pendingCombined = false;
+        pendingBoundary = false;
+        if (pendingPreview != null) {
+            previewHandler.removeCallbacks(pendingPreview);
+            pendingPreview = null;
+        }
+    }
+
+    /** DOROK Typo.schedule waits until composition has reached the remote editor. */
+    private void scheduleDorok(EditorAdapter adapter, InputConnection ic, String previousLabel, boolean previousCombined) {
+        if (dorok.log.size() < 3 || (!dorok.hasAlternatives()
+                && keys.indexOf("ㅜ") < 0 && keys.indexOf("ㅠ") < 0)) return;
+        // Preserve the toolbar slot for this word while the remote editor catches up.
+        // This label is only for display; label() still returns the current verified candidate.
+        pendingLabel = previousLabel;
+        pendingCombined = previousLabel != null && previousCombined;
+        if (previousLabel != null) holdCorrectionSlot = true;
+        pendingPreview = () -> {
+            pendingPreview = null;
+            pendingLabel = null;
+            pendingCombined = false;
+            if (adapter.page() == EditorPolicy.Page.KOREAN && !adapter.hasSelection()
+                    && adapter.caretPosition() >= 0 && ic != null) {
+                String typed = edited ? ownedEditedWord(adapter, ic) : TypoEngine.compose(keys.toString());
+                String before = verifiedTail(adapter, ic, 256);
+                if (before != null && before.endsWith(typed) && start >= 0 && start + typed.length() == adapter.caretPosition())
+                    evaluateKorean(dorok.log, before, typed, adapter.caretPosition());
+            }
+            if (onPreview != null) onPreview.run();
+        };
+        previewHandler.postDelayed(pendingPreview, 110);
+    }
     private String original, replacement, chipText;
     private int candidateStart = -1;
     private DorokTypo.Stroke suggestedStroke;
     private boolean autoEligible;
     private String trailing = "";
+    private String completedSuffix;
+    private int completedEnd = -1;
     private String undoOriginal, undoReplacement;
     private long undoTime;
+    private long spaceTime = -1;
     private int undoEnd = -1;
     private String confirmedNeighbor;
 
-    void configure(Context context, boolean suggestions, boolean automatic, Map<String, String> rules) {
+    void configure(Context context, boolean suggestions, boolean automatic, Map<String, String> personalRules) {
         this.context = context.getApplicationContext();
-        personalAuto = TypingOptions.personalRulesEnabled(context);
         this.suggestions = suggestions;
         this.automatic = automatic;
-        this.rules = rules;
+        excludedRecommendations = TypingOptions.excludedRecommendations(context);
+        automaticRules = RecommendedCorrections.activePatterns(excludedRecommendations);
+        rules = new HashMap<>(automaticRules);
+        boolean personalAuto = TypingOptions.personalRulesEnabled(context);
+        for (Map.Entry<String, String> entry : personalRules.entrySet()) {
+            String from = entry.getKey(), to = entry.getValue();
+            if (RecommendedCorrections.excludedPair(excludedRecommendations, from, to)) continue;
+            if (personalAuto) {
+                automaticRules.put(from, to);
+                rules.put(from, to);
+            } else rules.putIfAbsent(from, to);
+        }
         clear();
     }
 
@@ -64,23 +147,31 @@ final class CorrectionSession {
     }
 
     void clear() {
+        hideApplied();
+        completedSuffix = null;
+        completedEnd = -1;
         dorok.log.clear();
         resetTrace();
         undoOriginal = undoReplacement = confirmedNeighbor = null;
         undoSpelling = null;
+        spaceTime = -1;
     }
 
     private void resetTrace() {
+        cancelPreview();
+        holdCorrectionSlot = false;
         keys.setLength(0);
         neighbors.clear();
         original = replacement = chipText = null;
         candidateStart = -1;
         suggestedStroke = null;
         autoEligible = false;
+        combined = false;
         start = -1;
         trailing = "";
         overflow = false;
         edited = false;
+        retyping = false;
         spelling = null;
         awaitedDeleteCaret = -1;
         matchedRules = Collections.emptyList();
@@ -89,6 +180,21 @@ final class CorrectionSession {
 
     boolean dispatch(String key, String alternative, float x, float y, boolean landscape,
                      EditorAdapter adapter, InputConnection connection) {
+        boolean space = "@space".equals(key);
+        long now = SystemClock.uptimeMillis();
+        boolean repeatSpace = space && spaceTime >= 0 && now - spaceTime <= DOUBLE_SPACE_MILLIS;
+        spaceTime = -1;
+        // Finish a deferred correction before composing the next word or handling the second space.
+        if (pendingBoundary && (repeatSpace || key != null && key.length() == 1 && Character.isLetter(key.charAt(0)))) {
+            previewHandler.removeCallbacks(pendingPreview);
+            pendingPreview.run();
+        }
+        String previousLabel = pendingLabel != null ? pendingLabel : chipText != null ? label() : null;
+        boolean previousCombined = combinedPreview();
+        cancelPreview();
+        hideApplied();
+        completedSuffix = null;
+        completedEnd = -1;
         if (key == null || key.isEmpty()) return false;
         if (!EditorPolicy.isTextPage(adapter.page())) {
             clear();
@@ -99,16 +205,10 @@ final class CorrectionSession {
             if (label() != null) apply(adapter, connection, true);
             return false;
         }
+        if (repeatSpace && undo(adapter, connection)) return false;
         if ("@backspace".equals(key)) {
-            dorok.log.clear();
-            boolean undone = undoReplacement != null && undoEnd == adapter.caretPosition()
-                    && SystemClock.uptimeMillis() - undoTime <= 15000
-                    && replace(adapter, connection, undoReplacement, undoOriginal);
-            if (undone) {
-                if (undoSpelling != null) SpellBook.undone(context, undoSpelling);
-                clear();
-                return false;
-            }
+            holdCorrectionSlot = false;
+            if (undo(adapter, connection)) return false;
             undoOriginal = undoReplacement = null;
             undoSpelling = null;
             return delete(adapter, connection);
@@ -116,13 +216,13 @@ final class CorrectionSession {
         undoOriginal = undoReplacement = null;
         undoSpelling = null;
         if ("@shift".equals(key)) return adapter.onKey(key);
-        boolean space = "@space".equals(key);
         boolean korean = adapter.page() == EditorPolicy.Page.KOREAN;
         String boundary = null;
         if (space) boundary = " ";
         else if ("@enter".equals(key)) boundary = adapter.entersNewline() ? "\n" : "";
         else if (key.length() == 1 && ".,!?;:…".contains(key)) boundary = key;
         if (boundary != null) {
+            if (space) spaceTime = now;
             boolean redraw = boundary(key, boundary, adapter, connection);
             if (korean && space && (suggestions || automatic))
                 dorok.push(' ', x, y, context, landscape);
@@ -131,23 +231,48 @@ final class CorrectionSession {
         }
         boolean isLetter = key.length() == 1 && Character.isLetter(key.charAt(0));
         if (!isLetter) { clear(); return adapter.onKey(key); }
-        if (!trailing.isEmpty()) resetTrace();
+        if (!trailing.isEmpty() || keys.length() == 0) {
+            previousLabel = null;
+            if (!trailing.isEmpty()) resetTrace();
+        }
         if (keys.length() == MAX_KEYS) {
             resetTrace();
             overflow = true;
         }
         if (!overflow) {
-            if (keys.length() == 0) start = adapter.caretPosition();
+            if (keys.length() == 0) {
+                if (adapter.caretPosition() < 0 && !adapter.hasSelection())
+                    recoverCaret(adapter, connection);
+                start = adapter.caretPosition();
+            }
             if (alternative != null && !Float.isFinite(x)) neighbors.put(keys.length(), "@space".equals(alternative) ? " " : alternative);
             keys.append(key);
-            if (korean && !edited && (suggestions || automatic)) {
+            if (korean && (suggestions || automatic)) {
                 dorok.push(key.charAt(0), x, y, context, landscape);
             }
         }
+        boolean learn = korean && !overflow && LearnedTypos.enabled(context);
+        if (learn) learning.beforeKey(retyping ? ownedEditedWord(adapter, connection) : null);
         boolean redraw = adapter.onKey(key);
+        if (learn) {
+            char ch = key.charAt(0);
+            String id = FixLearn.idOf(ch);
+            if (id != null) {
+                int index = TouchGeometry.index(adapter.page(), key);
+                float dx = Float.NaN, dy = Float.NaN;
+                if (TouchGeometry.valid(index) && Float.isFinite(x) && Float.isFinite(y)) {
+                    android.graphics.RectF rect = TouchGeometry.bounds(index);
+                    dx = (x - rect.centerX()) / TouchGeometry.geo().uw;
+                    dy = (y - rect.centerY()) / TouchGeometry.geo().uh;
+                }
+                FixLearn.Result learned = learning.key(new FixLearn.Key(id, ch, dx, dy),
+                        retyping ? ownedEditedWord(adapter, connection) : null);
+                if (learned != null) LearnedTypos.recordRetype(context, learned);
+            } else learning.reset();
+        }
         if (!overflow) {
             evaluate(adapter, connection);
-            if (suggestions && replacement == null && !edited) evaluateDorok(adapter, connection, false);
+            if (suggestions) scheduleDorok(adapter, connection, previousLabel, previousCombined);
         }
         return redraw;
     }
@@ -156,22 +281,24 @@ final class CorrectionSession {
         original = replacement = chipText = null;
         candidateStart = -1;
         suggestedStroke = null;
+        spelling = null;
         matchedRules = Collections.emptyList();
         autoEligible = false;
-        if (start < 0 || keys.length() == 0) return;
+        combined = false;
+        if (start < 0 || keys.length() == 0 || adapter.hasSelection()) return;
         Map<Integer, String> evidence = neighbors;
-        if (evidence.isEmpty() && rules.isEmpty()) return;
         String raw = edited ? ownedEditedWord(adapter, ic) : keys.toString();
         if (edited) evidence = Collections.emptyMap();
         String typed = TypoEngine.compose(raw);
         if (start + typed.length() != adapter.caretPosition()) return;
         // Score this token as a complete word for the toolbar. Only a real boundary can auto-commit it.
         String scoredText = typed + " ";
-        List<TypoEngine.Candidate> candidates = KoreanLexicon.current().analyze(raw + " ", evidence, rules);
+        List<TypoEngine.Candidate> candidates = evidence.isEmpty() && rules.isEmpty()
+                ? Collections.emptyList() : KoreanLexicon.current().analyze(raw + " ", evidence, rules);
         for (TypoEngine.Candidate c : candidates) {
             boolean auto = c.automaticEligible
-                    && (c.source == TypoEngine.Source.RULE ? personalAuto : automatic)
-                    && (c.matchedRules.isEmpty() || personalAuto);
+                    && (c.source == TypoEngine.Source.RULE || automatic)
+                    && rulesCanApplyAutomatically(c.matchedRules);
             if (!suggestions && !auto) continue;
             if (!scoredText.startsWith(c.original, c.start)) continue;
             String result = scoredText.substring(0, c.start) + c.replacement
@@ -184,66 +311,156 @@ final class CorrectionSession {
             matchedRules = c.matchedRules;
             return;
         }
-    }
-
-    private void evaluateDorok(EditorAdapter adapter, InputConnection ic, boolean atBoundary) {
-        if ((!suggestions && !automatic) || adapter.page() != EditorPolicy.Page.KOREAN
-                || !dorok.hasAlternatives() || ic == null || adapter.hasSelection() || adapter.caretPosition() < 0) return;
-        CharSequence before = ic.getTextBeforeCursor(Math.min(adapter.caretPosition(), 256), 0);
-        if (before == null) return;
-        DorokTypo.Fix fix = dorok.findInText(dorok.log, before.toString());
-        if (fix == null || (replacement != null && !matchedRules.isEmpty() && fix.delta <= DorokTypo.T_AUTO_UU)) return;
-        boolean auto = automatic && fix.delta > DorokTypo.T_AUTO_UU;
-        if (!suggestions && !auto) return;
-        suggestedStroke = dorok.log.get(fix.strokeIndex);
-        original = fix.oldTail;
-        replacement = fix.newTail;
-        chipText = fix.label;
-        candidateStart = adapter.caretPosition() - original.length();
-        autoEligible = auto;
-        if (atBoundary && auto) {
-            // Re-evaluate remaining taps as in DOROK beforeBoundary; the final edit has one undo.
-            java.util.ArrayList<DorokTypo.Stroke> working = new java.util.ArrayList<>(dorok.log);
-            String actual = before.toString(), result = actual;
-            int changedStart = actual.length();
-            while (fix != null && fix.delta > DorokTypo.T_AUTO_UU) {
-                int at = result.length() - fix.oldTail.length();
-                changedStart = Math.min(changedStart, at);
-                result = result.substring(0, at) + fix.newTail;
-                working.set(fix.strokeIndex, new DorokTypo.Stroke(fix.replacement, (char) 0, 0));
-                fix = dorok.findInText(working, result);
+        if (adapter.page() == EditorPolicy.Page.KOREAN) {
+            evaluateSpelling(typed, ic);
+            // A high-confidence isolated vowel split can be previewed from our own keystrokes.
+            // The replacement still requires the editor to confirm the suffix at the boundary.
+            if (replacement == null && (suggestions || automatic)
+                    && (typed.indexOf('ㅜ') >= 0 || typed.indexOf('ㅠ') >= 0)) {
+                DorokTypo.Fix split = DorokTypo.findIsolatedVowelSplit(typed);
+                if (split != null) offerSplit(split, adapter.caretPosition());
             }
-            original = actual.substring(changedStart);
-            replacement = result.substring(changedStart);
-            candidateStart = adapter.caretPosition() - original.length();
-            if (personalAuto) {
-                CorrectionBatch.Result batch = CorrectionBatch.apply(replacement, rules);
-                replacement = batch.text;
-                matchedRules = batch.hits;
-            } else matchedRules = Collections.emptyList();
         }
     }
 
+    private boolean rulesCanApplyAutomatically(List<String> matches) {
+        for (String from : matches) {
+            if (!rules.get(from).equals(automaticRules.get(from))) return false;
+        }
+        return true;
+    }
+
+    private void evaluateSpelling(String typed, InputConnection ic) {
+        spelling = SpellBook.suggest(context, typed);
+        if (spelling == null) return;
+        original = typed;
+        candidateStart = start;
+        replacement = spelling.replacement;
+        autoEligible = SpellBook.automatic(context) && spellingCanAutoApply(typed, ic);
+    }
+
+    private void evaluateKorean(List<DorokTypo.Stroke> strokes, String before, String typed, int end) {
+        DorokTypo.Fix split = null;
+        if (automatic || suggestions) {
+            DorokTypo.Fix multiple = DorokTypo.findMultipleIsolatedVowelSplits(before);
+            if (multiple != null) {
+                applyStandalonePlan(multiple, strokes, before, end, true);
+                return;
+            }
+            split = DorokTypo.findIsolatedVowelSplit(before);
+            if (split != null && (split.newTail.length() < split.oldTail.length()
+                    || split.shortSplit && matchedRules.isEmpty() && spelling == null)) {
+                applyStandalonePlan(split, strokes, before, end, false);
+                return;
+            }
+        }
+        if (!strokes.isEmpty()) evaluateDorok(strokes, before, end);
+        if (replacement == null && split != null) offerSplit(split, end);
+        if (!combined && automatic && (candidateStart >= start || replacement == null)) applyExtraVowelRules(typed);
+    }
+
+    private void offerSplit(DorokTypo.Fix split, int end) {
+        original = split.oldTail;
+        candidateStart = end - original.length();
+        replacement = split.newTail;
+        chipText = split.label;
+        autoEligible = automatic;
+    }
+
+    private void applyStandalonePlan(DorokTypo.Fix plan, List<DorokTypo.Stroke> strokes,
+                                     String before, int end, boolean multiple) {
+        int first = before.length() - plan.oldTail.length();
+        String prepared = before.substring(0, first) + plan.newTail;
+        List<DorokTypo.Stroke> adjusted = DorokTypo.applyVowelEditsToStrokes(strokes, plan);
+        boolean additional = !adjusted.isEmpty()
+                && evaluateDorok(adjusted, prepared, end + prepared.length() - before.length())
+                && (!automatic || autoEligible);
+        if (additional) {
+            int at = prepared.length() - original.length();
+            first = Math.min(first, at);
+            prepared = prepared.substring(0, at) + replacement;
+        }
+        CorrectionBatch.Result batch = CorrectionBatch.apply(prepared.substring(first), automaticRules);
+        original = before.substring(first);
+        candidateStart = end - original.length();
+        replacement = chipText = batch.text;
+        matchedRules = batch.hits;
+        spelling = null;
+        suggestedStroke = null;
+        autoEligible = automatic;
+        combined = multiple || additional;
+    }
+
+    private boolean evaluateDorok(List<DorokTypo.Stroke> strokes, String before, int end) {
+        int windowStart = DorokTypo.windowStart(strokes);
+        DorokTypo.Fix fix = dorok.findInText(strokes, before, windowStart);
+        if (fix == null || (replacement != null && !matchedRules.isEmpty() && !DorokTypo.automatic(fix))) return false;
+        boolean auto = automatic && DorokTypo.automatic(fix);
+        if (!suggestions && !auto) return false;
+        suggestedStroke = strokes.get(fix.strokeIndex);
+        spelling = null;
+        original = fix.oldTail;
+        replacement = fix.newTail;
+        chipText = fix.label;
+        candidateStart = end - original.length();
+        autoEligible = auto;
+        // A newly inserted space must not push another candidate out of the original window.
+        java.util.ArrayList<DorokTypo.Stroke> working = new java.util.ArrayList<>(strokes);
+        String result = before;
+        int changedStart = before.length(), edits = 0;
+        do {
+            int at = result.length() - fix.oldTail.length();
+            changedStart = Math.min(changedStart, at);
+            result = result.substring(0, at) + fix.newTail;
+            working.set(fix.strokeIndex, new DorokTypo.Stroke(fix.replacement, (char) 0, 0));
+            edits++;
+            fix = dorok.findInText(working, result, windowStart);
+        } while (fix != null && (!auto || DorokTypo.automatic(fix)));
+        if (auto || edits > 1) {
+            original = before.substring(changedStart);
+            replacement = result.substring(changedStart);
+            candidateStart = end - original.length();
+            if (auto) {
+                CorrectionBatch.Result batch = CorrectionBatch.apply(replacement, automaticRules);
+                replacement = batch.text;
+                matchedRules = batch.hits;
+            }
+            if (edits > 1) {
+                suggestedStroke = null;
+                combined = true;
+            }
+            if (combined || !matchedRules.isEmpty()) chipText = replacement;
+        }
+        return true;
+    }
+
     private void applyExtraVowelRules(String typed) {
-        Map<String,String> activeRules = personalAuto ? rules : Collections.emptyMap();
+        Map<String,String> activeRules = automaticRules;
         List<DorokTypo.ExtraVowelFix> extra = DorokTypo.extraVowelFixes(typed, activeRules);
         if (extra.isEmpty()) return;
         if (extra.size() == 1 && CorrectionBatch.apply(typed, activeRules).hits.isEmpty()) {
-            String candidate = extra.get(0).after;
-            // DOROK also finds plausible deletions in valid words. Accept a single deletion only
-            // with independent dictionary evidence and a strong improvement in the original LM.
-            if (KoreanLexicon.attested(typed) || !KoreanLexicon.attested(candidate)
-                    || DorokTypo.score(candidate) - DorokTypo.score(typed) < 15.0) return;
+            DorokTypo.ExtraVowelFix fix = extra.get(0);
+            String candidate = fix.after;
+            if (KoreanLexicon.attested(typed) || !KoreanLexicon.attested(candidate)) return;
+            // The generator already requires the joined form to beat the spaced form by more than 5.
+            // An attested noun with a particle is evidence that the space would also be an error.
+            if (!fix.followedByParticle() && autoEligible && suggestedStroke != null && candidateStart == start
+                    && candidate.equals(replacement.replace(" ", ""))) return;
+            if (DorokTypo.score(candidate) - DorokTypo.score(typed) < (fix.followedByParticle() ? 10.0 : 15.0)) return;
         }
         CorrectionBatch.Result result = CorrectionBatch.apply(extra.get(extra.size() - 1).after, activeRules);
         original = typed;
         replacement = result.text;
+        chipText = replacement;
+        suggestedStroke = null;
+        spelling = null;
         matchedRules = result.hits;
         candidateStart = start;
         autoEligible = true;
     }
 
     private boolean boundary(String key, String separator, EditorAdapter adapter, InputConnection ic) {
+        holdCorrectionSlot = false;
         if (!trailing.isEmpty()) resetTrace();
         String typed = edited ? ownedEditedWord(adapter, ic) : TypoEngine.compose(keys.toString());
         boolean ownWord = !typed.isEmpty() && !overflow && start >= 0
@@ -251,29 +468,40 @@ final class CorrectionSession {
         if (ownWord) {
             LearnedTypos.recordCompletedWord(context);
             SpellBook.countedWord(context);
-            if (edited && LearnedTypos.enabled(context) && suffixMatches(ic, typed)) {
-                learning.onWordEnd(context, typed);
-            }
         }
+        boolean checkStrokes = ownWord && adapter.page() == EditorPolicy.Page.KOREAN
+                && (automatic || suggestions);
+        boolean deferStrokes = checkStrokes && automatic && (dorok.hasAlternatives()
+                || typed.indexOf('ㅜ') >= 0 || typed.indexOf('ㅠ') >= 0);
+        String before = checkStrokes ? verifiedTail(adapter, ic, 256) : null;
+        if (checkStrokes && before != null && !before.endsWith(typed)) before = null;
         if (ownWord) {
-            evaluate(adapter, ic);
-            if (!edited && adapter.page() == EditorPolicy.Page.KOREAN) {
-                evaluateDorok(adapter, ic, true);
-                if (automatic && (candidateStart >= start || replacement == null))
-                    applyExtraVowelRules(typed);
+            if (suggestedStroke == null && !combined) evaluate(adapter, ic);
+            if (adapter.page() == EditorPolicy.Page.KOREAN) {
+                if (before != null) evaluateKorean(dorok.log, before, typed, adapter.caretPosition());
+                else if (!combined && automatic && (candidateStart >= start || replacement == null)) applyExtraVowelRules(typed);
             }
         }
-        if (replacement == null && ownWord && adapter.page() == EditorPolicy.Page.KOREAN) {
-            spelling = SpellBook.suggest(context, typed);
-            if (spelling != null) {
-                original = typed;
-                candidateStart = start;
-                replacement = spelling.replacement;
-                autoEligible = SpellBook.automatic(context) && spellingCanAutoApply(typed, ic);
-            }
+        int wordEnd = adapter.caretPosition();
+        boolean eligible = ownWord && replacement != null && autoEligible
+                && (spelling == null || label() != null);
+        if (eligible && !checkStrokes) before = verifiedTail(adapter, ic, original.length());
+        if (eligible && before != null && !before.endsWith(original)) before = null;
+        if (eligible && combined && before == null && separator.isEmpty()) {
+            String snapshot = boundarySnapshot(adapter, ic, original.length());
+            if (snapshot != null && snapshot.endsWith(original)) before = snapshot;
         }
-        boolean changed = replacement != null && autoEligible && apply(adapter, ic, false);
+        boolean defer = before == null && !separator.isEmpty() && ic != null
+                && (eligible || deferStrokes);
+        boolean changed = eligible && before != null && apply(adapter, ic, false, before);
         boolean redraw = adapter.onKey(key);
+        if (defer && adapter.caretPosition() == wordEnd + separator.length()) {
+            trailing = separator;
+            // The separator can itself become a DOROK stroke. Keep the exact pre-boundary log.
+            List<DorokTypo.Stroke> strokes = checkStrokes ? new java.util.ArrayList<>(dorok.log) : Collections.emptyList();
+            scheduleBoundary(adapter, ic, strokes, typed, wordEnd, separator);
+            return redraw;
+        }
         if (changed && !separator.isEmpty()) {
             undoOriginal += separator;
             undoReplacement += separator;
@@ -284,7 +512,31 @@ final class CorrectionSession {
         if (!changed && label() != null && !separator.isEmpty()) {
             trailing = separator;
         } else resetTrace();
+        if (ownWord && !separator.isEmpty()) {
+            completedSuffix = changed ? undoReplacement : typed + separator;
+            completedEnd = adapter.caretPosition();
+        }
         return redraw;
+    }
+
+    /** A remote editor can report its previous composition until it receives the separator. */
+    private void scheduleBoundary(EditorAdapter adapter, InputConnection ic, List<DorokTypo.Stroke> strokes,
+                                  String typed, int wordEnd, String separator) {
+        pendingBoundary = true;
+        pendingPreview = () -> {
+            pendingBoundary = false;
+            pendingPreview = null;
+            if (adapter.caretPosition() == wordEnd + separator.length() && !adapter.hasSelection()) {
+                String before = boundarySnapshot(adapter, ic, 256 + separator.length());
+                if (before != null && before.endsWith(typed + separator)) {
+                    if (adapter.page() == EditorPolicy.Page.KOREAN)
+                        evaluateKorean(strokes, before.substring(0, before.length() - separator.length()), typed, wordEnd);
+                    if (replacement != null && autoEligible) apply(adapter, ic, false, before);
+                } else resetTrace();
+            } else resetTrace();
+            if (onPreview != null) onPreview.run();
+        };
+        previewHandler.postDelayed(pendingPreview, 110);
     }
 
     private boolean spellingCanAutoApply(String word, InputConnection ic) {
@@ -310,17 +562,27 @@ final class CorrectionSession {
     }
 
     private boolean apply(EditorAdapter adapter, InputConnection ic, boolean manual) {
+        int limit = original.length() + trailing.length();
+        String before = verifiedTail(adapter, ic, limit);
+        if (before == null || !before.endsWith(original + trailing)) before = boundarySnapshot(adapter, ic, limit);
+        return apply(adapter, ic, manual, before);
+    }
+
+    private boolean apply(EditorAdapter adapter, InputConnection ic, boolean manual, String before) {
         String oldValue = original + trailing;
         String newValue = replacement + trailing;
         boolean matchesAnchor = candidateStart >= 0 && candidateStart + oldValue.length() == adapter.caretPosition();
-        boolean success = matchesAnchor && replace(adapter, ic, oldValue, newValue);
+        boolean success = matchesAnchor && replace(adapter, ic, oldValue, newValue, before);
         if (success) {
             undoOriginal = oldValue;
             undoReplacement = newValue;
             undoTime = SystemClock.uptimeMillis();
             undoEnd = adapter.caretPosition();
             undoSpelling = spelling;
-            if (spelling != null) SpellBook.accepted(context, spelling);
+            if (spelling != null) {
+                SpellBook.accepted(context, spelling);
+                if (!manual) showApplied(replacement);
+            }
             if (!manual) for (String rule : matchedRules) LearnedTypos.recordAutoCorrection(context, rule);
             if (manual && spelling == null) {
                 if (suggestedStroke != null) recordAcceptedTouch(suggestedStroke);
@@ -345,19 +607,30 @@ final class CorrectionSession {
 
     private boolean delete(EditorAdapter adapter, InputConnection ic) {
         String before = edited ? ownedEditedWord(adapter, ic) : TypoEngine.compose(keys.toString());
-        if (adapter.page() != EditorPolicy.Page.KOREAN || !LearnedTypos.enabled(context)
+        if (adapter.page() != EditorPolicy.Page.KOREAN
                 || before.isEmpty() || !trailing.isEmpty() || adapter.hasSelection() || start < 0
                 || start + before.length() != adapter.caretPosition() || !suffixMatches(ic, before)) {
             clear();
             return adapter.onKey("@backspace");
         }
-        learning.onDelete(before, true);
+        boolean learn = LearnedTypos.enabled(context);
+        if (learn) learning.beforeBackspace(before);
         edited = true;
+        retyping = learn;
         boolean composing = adapter.composing();
         boolean redraw = adapter.onKey("@backspace");
-        int newEnd = composing ? adapter.caretPosition() : start + before.length() - 1;
+        int newEnd = adapter.caretPosition();
+        if (newEnd < 0 && !composing) newEnd = start + before.length() - 1;
         if (newEnd < start) { clear(); return redraw; }
+        String remaining = ownedEditedWord(adapter, ic);
+        dorok.retainAfterDelete(before, remaining, newEnd - start);
         if (keys.length() > 0) keys.setLength(keys.length() - 1);
+        if (newEnd == start) {
+            // A replacement typed from the beginning has its own touch evidence. Continue the
+            // original FixLearn deletion episode independently so it can still learn the pair.
+            edited = false;
+            keys.setLength(0);
+        }
         if (!composing) awaitedDeleteCaret = newEnd;
         neighbors.keySet().removeIf(i -> i >= keys.length());
         original = replacement = chipText = null;
@@ -365,6 +638,8 @@ final class CorrectionSession {
         suggestedStroke = null;
         spelling = null;
         autoEligible = false;
+        combined = false;
+        if (suggestions && newEnd > start) scheduleDorok(adapter, ic, null, false);
         return redraw;
     }
 
@@ -385,33 +660,110 @@ final class CorrectionSession {
         return before != null && text.contentEquals(before);
     }
 
-    /** Only a single confirmed space-to-letter change supplies a target for touch learning. */
+    /** Only a single confirmed bottom-row-to-space change supplies a target for touch learning. */
     private String verifiedNeighbor() {
         if (neighbors.size() != 1) return null;
         Map.Entry<Integer, String> neighbor = neighbors.entrySet().iterator().next();
         String intended = neighbor.getValue();
-        if (intended.length() != 1 || !HangulComposer.isJamo(intended.charAt(0))) return null;
+        if (!" ".equals(intended)) return null;
         StringBuilder alternate = new StringBuilder(keys);
         alternate.setCharAt(neighbor.getKey(), intended.charAt(0));
-        return TypoEngine.compose(alternate.toString()).equals(replacement) ? intended : null;
+        return TypoEngine.compose(alternate.toString()).equals(replacement) ? "@space" : null;
     }
 
-    /** Select and verify the exact suffix before replacing it. Editors that decline leave it intact. */
-    private boolean replace(EditorAdapter adapter, InputConnection ic, String expected, String replacement) {
+    private static String verifiedTail(EditorAdapter adapter, InputConnection ic, int limit) {
+        if (ic == null || adapter.hasSelection() || adapter.caretPosition() < 0) return null;
+        CharSequence before = ic.getTextBeforeCursor(Math.min(limit, adapter.caretPosition()), 0);
+        if (before == null) return null;
+        CharSequence selected = ic.getSelectedText(0);
+        return selected != null && selected.length() != 0 ? "" : before.toString();
+    }
+
+    private static String boundarySnapshot(EditorAdapter adapter, InputConnection ic, int limit) {
+        ExtractedText snapshot = extract(ic, limit);
+        String tail = tailAtCaret(snapshot, adapter.caretPosition(), limit);
+        return tail != null ? tail : verifiedTail(adapter, ic, limit);
+    }
+
+    private static ExtractedText extract(InputConnection ic, int limit) {
+        if (ic == null) return null;
+        ExtractedTextRequest request = new ExtractedTextRequest();
+        request.hintMaxChars = limit;
+        request.hintMaxLines = 3;
+        return ic.getExtractedText(request, 0);
+    }
+
+    private static String tailAtCaret(ExtractedText snapshot, int caret, int limit) {
+        if (snapshot == null || snapshot.text == null || snapshot.partialStartOffset >= 0) return null;
+        int end = snapshot.selectionEnd;
+        if (end < 0 || end > snapshot.text.length() || snapshot.selectionStart != end
+                || snapshot.startOffset + end != caret) return null;
+        return snapshot.text.subSequence(Math.max(0, end - limit), end).toString();
+    }
+
+    // An editor can report a previous caret after several key events, without a composing span.
+    // Accept the later live state only if both the absolute caret and our own word still match.
+    boolean ownsCurrentSelection(EditorAdapter adapter, InputConnection ic) {
+        if (adapter.hasSelection() || adapter.caretPosition() < 0) return false;
+        String expected;
+        if (completedSuffix != null && adapter.caretPosition() == completedEnd) {
+            // IMEs receive intermediate selection updates for the suffix delete / replacement /
+            // separator even after the full transaction. This is also the anchor for the next word.
+            expected = completedSuffix;
+        } else if (undoReplacement != null && adapter.caretPosition() == undoEnd) {
+            expected = undoReplacement;
+        } else {
+            if (start < 0 || keys.length() == 0 || edited || overflow) return false;
+            expected = TypoEngine.compose(keys.toString()) + trailing;
+            if (start + expected.length() != adapter.caretPosition()) return false;
+        }
+        return expected.equals(tailAtCaret(extract(ic, expected.length()), adapter.caretPosition(), expected.length()));
+    }
+
+    boolean anchorReportedComposition(InputConnection ic, int cursor, int spanStart, int spanEnd) {
+        // Some web editors do not implement extracted text when first focused. Their first
+        // composing acknowledgement supplies the absolute end missing from EditorInfo.
+        if (start >= 0 || keys.length() == 0 || edited || overflow || cursor < 1
+                || spanEnd != cursor || spanStart != cursor - 1) return false;
+        String word = TypoEngine.compose(keys.toString());
+        if (cursor < word.length() || !suffixMatches(ic, word)) return false;
+        start = cursor - word.length();
+        return true;
+    }
+
+    private static void recoverCaret(EditorAdapter adapter, InputConnection ic) {
+        ExtractedText snapshot = extract(ic, MAX_KEYS);
+        if (snapshot != null && snapshot.text != null && snapshot.partialStartOffset < 0
+                && snapshot.startOffset >= 0 && snapshot.selectionStart == snapshot.selectionEnd
+                && snapshot.selectionEnd >= 0 && snapshot.selectionEnd <= snapshot.text.length()) {
+            adapter.replacementCommitted(snapshot.startOffset + snapshot.selectionEnd);
+        }
+    }
+
+    private boolean undo(EditorAdapter adapter, InputConnection ic) {
+        if (undoReplacement == null || undoEnd != adapter.caretPosition()
+                || SystemClock.uptimeMillis() - undoTime > 15000) return false;
+        int limit = undoReplacement.length();
+        String before = verifiedTail(adapter, ic, limit);
+        if (before == null || !before.endsWith(undoReplacement)) before = boundarySnapshot(adapter, ic, limit);
+        if (!replace(adapter, ic, undoReplacement, undoOriginal, before)) return false;
+        if (undoSpelling != null) SpellBook.undone(context, undoSpelling);
+        clear();
+        return true;
+    }
+
+    /** DOROK Typo.replaceTail finishes composition before batching a suffix delete and commit. */
+    private boolean replace(EditorAdapter adapter, InputConnection ic, String expected, String replacement, String before) {
         int end = adapter.caretPosition();
         if (ic == null || expected.isEmpty() || end < expected.length() || adapter.hasSelection()) return false;
-        CharSequence before = ic.getTextBeforeCursor(expected.length(), 0);
-        CharSequence selected = ic.getSelectedText(0);
-        if (!expected.contentEquals(before == null ? "" : before) || (selected != null && selected.length() > 0))
-            return false;
+        if (before == null || !before.endsWith(expected)) return false;
         int from = end - expected.length();
+        adapter.flush();
         ic.beginBatchEdit();
         try {
-            adapter.flush();
-            if (!ic.setSelection(from, end)) return false;
-            CharSequence actual = ic.getSelectedText(0);
-            if (actual == null || !expected.contentEquals(actual) || !ic.commitText(replacement, 1)) {
-                ic.setSelection(end, end);
+            if (!ic.deleteSurroundingText(expected.length(), 0)) return false;
+            if (!ic.commitText(replacement, 1)) {
+                adapter.replacementCommitted(ic.commitText(expected, 1) ? end : -1);
                 return false;
             }
             adapter.replacementCommitted(from + replacement.length());

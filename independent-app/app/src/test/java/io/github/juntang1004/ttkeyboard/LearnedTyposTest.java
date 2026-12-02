@@ -41,6 +41,50 @@ public class LearnedTyposTest {
         assertEquals("고ㅓ", LearnedTypos.list(context, LearnedTypos.Order.ALPHABET).get(0).from);
     }
 
+    @Test public void learnsSeparateChangesAndSkipsRegisteredAndAutomaticParts() {
+        FixLearn.Result result = new FixLearn.Result();
+        result.typo = "가록엔계석";
+        result.right = "기록엔계속";
+        LearnedTypos.recordRetype(context, result);
+        assertEquals(2, LearnedTypos.pending(context).size());
+        assertTrue(LearnedTypos.pending(context).stream().anyMatch(c -> c.from.equals("가록") && c.to.equals("기록")));
+        assertTrue(LearnedTypos.pending(context).stream().anyMatch(c -> c.from.equals("계석") && c.to.equals("계속")));
+        TypingOptions.addRule(context, "계석", "계속");
+        result.typo = "교저우이것듀";
+        result.right = "교정 이것도";
+        LearnedTypos.recordRetype(context, result);
+        assertEquals(2, LearnedTypos.pending(context).size());
+        assertTrue(LearnedTypos.pending(context).stream().anyMatch(c -> c.from.equals("것듀") && c.to.equals("것도")));
+        for (String[] pair : new String[][]{{"되요", "돼요"}, {"고ㅑ", "괘"}, {"계석", "계속"}}) {
+            result.typo = pair[0];
+            result.right = pair[1];
+            LearnedTypos.recordRetype(context, result);
+        }
+        assertEquals(3, LearnedTypos.list(context, LearnedTypos.Order.COUNT).size());
+        LearnedTypos.observe(context, "되요", "돼요");
+        assertEquals(2, LearnedTypos.pending(context).size());
+        SpellBook.setActive(context, false);
+        result.typo = "되요";
+        result.right = "돼요";
+        LearnedTypos.recordRetype(context, result);
+        assertEquals(2, LearnedTypos.pending(context).size());
+    }
+
+    @Test public void upgradesOldWholeWordRecordsAndKeepsOnlyUncoveredChunks() throws Exception {
+        org.json.JSONArray legacy = new org.json.JSONArray();
+        for (String right : new String[]{"교정이것도", "교저우이것도"}) {
+            legacy.put(new org.json.JSONObject().put("f", "교저우이것듀").put("t", right).put("n", 2));
+        }
+        LearnedTypos.prefs(context).edit().putString("items", legacy.toString()).commit();
+        List<LearnedTypos.Candidate> pending = LearnedTypos.pending(context);
+        assertEquals(1, pending.size());
+        assertEquals("것듀", pending.get(0).from);
+        assertEquals("것도", pending.get(0).to);
+        assertEquals(2, pending.get(0).count);
+        assertTrue(TypingOptions.addRule(context, "교저우이것듀", "교정이것도").ok());
+        assertTrue(LearnedTypos.pending(context).isEmpty());
+    }
+
     @Test public void rejectsUnsafePairs() {
         assertFalse(LearnedTypos.observe(context, "ㅠㅠ", "ㅜㅜ"));
         assertFalse(LearnedTypos.observe(context, "아ㅠㅠ", "아ㅜㅜ"));
@@ -145,6 +189,25 @@ public class LearnedTyposTest {
         assertEquals(Arrays.asList("몇일"), LearnedTypos.ignored(context));
         assertTrue(LearnedTypos.unignore(context, "몇일"));
         assertTrue(LearnedTypos.ignored(context).isEmpty());
+    }
+
+    @Test public void ignoringOneCorrectionPreservesOtherPairsAndLegacyWordBlocks() {
+        LearnedTypos.prefs(context).edit().putString("excluded", "[\"몇일\"]").commit();
+        assertTrue(LearnedTypos.observe(context, "자아", "자어"));
+        assertTrue(LearnedTypos.observe(context, "자아", "자이"));
+        LearnedTypos.ignorePair(context, "자아", "자어");
+        LearnedTypos.ignorePair(context, "자아", "자어");
+        assertEquals(Arrays.asList("몇일", "자아\t자어"), LearnedTypos.ignored(context));
+        assertEquals(1, LearnedTypos.count(context));
+        assertEquals("자이", LearnedTypos.list(context, LearnedTypos.Order.COUNT).get(0).to);
+        assertFalse(LearnedTypos.observe(context, "자아", "자어"));
+        assertTrue(LearnedTypos.observe(context, "자아", "자이"));
+        assertFalse(LearnedTypos.observe(context, "몇일", "며칠"));
+        assertTrue(LearnedTypos.unignore(context, "자아\t자어"));
+        assertTrue(LearnedTypos.observe(context, "자아", "자어"));
+        assertFalse(LearnedTypos.observe(context, "몇일", "며칠"));
+        assertTrue(LearnedTypos.unignore(context, "몇일"));
+        assertTrue(LearnedTypos.observe(context, "몇일", "며칠"));
     }
 
     @Test public void ruleUsageTracksTotalLast30AndLastDate() {

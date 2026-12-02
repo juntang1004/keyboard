@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">TT Keyboard</string>
+    <string name="tt_switch_to_this_keyboard">Switch to %1$s</string>
+</resources>

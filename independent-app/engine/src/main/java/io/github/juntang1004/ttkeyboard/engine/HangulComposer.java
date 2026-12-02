@@ -22,6 +22,21 @@ public final class HangulComposer {
         return initial == 0 && vowel == 0;
     }
 
+    /** Restore DOROK's previous syllable or single initial before another Korean key. */
+    public boolean reopen(char syllable) {
+        if (!isEmpty()) return false;
+        if (INITIALS.indexOf(syllable) >= 0) {
+            initial = syllable;
+            return true;
+        }
+        if (syllable < 0xAC00 || syllable > 0xD7A3) return false;
+        int n = syllable - 0xAC00;
+        initial = INITIALS.charAt(n / 588);
+        vowel = VOWELS.charAt((n / 28) % 21);
+        tail = n % 28 == 0 ? 0 : FINALS.charAt(n % 28);
+        return true;
+    }
+
     public String pending() {
         if (initial == 0) return vowel == 0 ? "" : String.valueOf(vowel);
         if (vowel == 0) return String.valueOf(initial);

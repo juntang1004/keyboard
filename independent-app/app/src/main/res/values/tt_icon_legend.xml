@@ -31,6 +31,7 @@
         <item>@drawable/ic_clipboard</item><item>클립보드</item>
         <item>@drawable/ic_phrase</item><item>자주 쓰는 문구</item>
         <item>@drawable/ic_emoji</item><item>이모지</item>
+        <item>@drawable/ic_emoji_recent</item><item>최근 사용한 이모지</item>
         <item>@drawable/ic_privacy</item><item>개인정보 보호</item>
     </array>
     <array name="tt_key_icon_legend">

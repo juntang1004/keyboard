@@ -1,12 +1,20 @@
 package io.github.juntang1004.ttkeyboard;
 
 import static org.junit.Assert.*;
+import android.graphics.Matrix;
+import android.graphics.RectF;
 import android.text.InputType;
+import android.text.SegmentFinder;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.HandwritingGesture;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputConnectionWrapper;
+import android.view.inputmethod.SelectRangeGesture;
+import android.view.inputmethod.TextBoundsInfo;
+import android.view.inputmethod.TextBoundsInfoResult;
 import android.widget.EditText;
 import android.widget.TextView;
 import io.github.juntang1004.ttkeyboard.engine.TypoEngine;
@@ -30,6 +38,7 @@ public class CorrectionFlowTest {
     private KeyboardPanel panel;
     private EditText field;
     private int reads;
+    private boolean deliverKeyEvents;
 
     @Before public void setUp() {
         activity = Robolectric.buildActivity(SettingsActivity.class).setup();
@@ -45,7 +54,12 @@ public class CorrectionFlowTest {
     }
 
     private void open(int inputType, int options) {
+        open(inputType, options, -1, -1);
+    }
+
+    private void open(int inputType, int options, int initialStart, int initialEnd) {
         field.setInputType(inputType);
+        if (initialStart >= 0) field.setSelection(initialStart, initialEnd);
         EditorInfo info = new EditorInfo();
         InputConnection original = field.onCreateInputConnection(info);
         assertNotNull(original);
@@ -53,6 +67,10 @@ public class CorrectionFlowTest {
         info.initialSelStart = field.getSelectionStart();
         info.initialSelEnd = field.getSelectionEnd();
         service.onCreateInputMethodInterface().startInput(new InputConnectionWrapper(original, false) {
+            @Override public boolean sendKeyEvent(KeyEvent event) {
+                return deliverKeyEvents ? field.dispatchKeyEvent(event) : super.sendKeyEvent(event);
+            }
+
             @Override public CharSequence getTextBeforeCursor(int max, int flags) {
                 reads++;
                 return super.getTextBeforeCursor(max, flags);
@@ -67,8 +85,10 @@ public class CorrectionFlowTest {
     }
     private void type(String raw) {
         for (int i=0; i<raw.length(); i++) service.onKey(String.valueOf(raw.charAt(i)));
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(110, java.util.concurrent.TimeUnit.MILLISECONDS);
     }
     private static View suggestion(View view) {
+        if (view.getVisibility() != View.VISIBLE) return null;
         if ("교정 제안 적용".contentEquals(view.getContentDescription() == null ? "" : view.getContentDescription()))
             return view;
         if (view instanceof ViewGroup) {
@@ -79,6 +99,202 @@ public class CorrectionFlowTest {
             }
         }
         return null;
+    }
+
+    @Test public void confirmedHangulResumesAtCaretAndLayoutSwitchDisablesIt() {
+        field.setText("안고녕");
+        open(InputType.TYPE_CLASS_TEXT, 0, 2, 2);
+        service.onKey("ㅏ");
+        assertEquals("안과녕", field.getText().toString());
+        assertEquals(2, field.getSelectionEnd());
+        service.onKey("@backspace");
+        assertEquals("안고녕", field.getText().toString());
+
+        SettingsTestViews.click(activity.get(), "앞글자 이어쓰기");
+        assertFalse(KeyboardOptions.resumeHangul(service));
+        open(InputType.TYPE_CLASS_TEXT, 0, 2, 2);
+        service.onKey("ㅏ");
+        assertEquals("안고ㅏ녕", field.getText().toString());
+    }
+
+    @Test public void resumeSkipsSelectionAndPersonalizationOptOut() {
+        field.setText("고다");
+        open(InputType.TYPE_CLASS_TEXT, 0, 1, 2);
+        service.onKey("ㅏ");
+        assertEquals("고ㅏ", field.getText().toString());
+        service.onKey("@space");
+
+        field.setText("고");
+        open(InputType.TYPE_CLASS_TEXT, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING, 1, 1);
+        service.onKey("ㅏ");
+        assertEquals("고ㅏ", field.getText().toString());
+        assertEquals(0, reads);
+    }
+
+    @Test public void backspaceReopensCommittedHangulAfterTheCaretReturns() {
+        field.setText("앞교뒤");
+        open(InputType.TYPE_CLASS_TEXT, 0, 3, 3);
+        field.setSelection(0);
+        service.onUpdateSelection(3, 3, 0, 0, -1, -1);
+        field.setSelection(2);
+        service.onUpdateSelection(0, 0, 2, 2, -1, -1);
+        service.onKey("@backspace");
+        assertEquals("앞ㄱ뒤", field.getText().toString());
+        assertEquals(2, field.getSelectionEnd());
+        assertNull(suggestion(panel));
+        service.onKey("@backspace");
+        assertEquals("앞뒤", field.getText().toString());
+        assertEquals(1, field.getSelectionEnd());
+    }
+
+    @Test public void committedBackspaceOptionIsIndependentOfResumingAndActiveComposition() {
+        deliverKeyEvents = true;
+        field.setText("교뒤");
+        open(InputType.TYPE_CLASS_TEXT, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING, 1, 1);
+        service.onKey("@backspace");
+        assertEquals(0, reads);
+
+        SettingsTestViews.click(activity.get(), "완성 한글 자모 단위로 지우기");
+        assertFalse(KeyboardOptions.deleteCommittedJamo(service));
+        assertTrue(KeyboardOptions.resumeHangul(service));
+        field.setText("교뒤");
+        open(InputType.TYPE_CLASS_TEXT, 0, 1, 1);
+        service.onKey("@backspace");
+        assertEquals(0, reads);
+        assertEquals("뒤", field.getText().toString());
+
+        field.setText("교뒤");
+        open(InputType.TYPE_CLASS_TEXT, 0, 1, 1);
+        service.onKey("ㄹ");
+        assertEquals("굘뒤", field.getText().toString());
+        service.onKey("@backspace");
+        assertEquals("교뒤", field.getText().toString());
+
+        SettingsTestViews.click(activity.get(), "앞글자 이어쓰기");
+        SettingsTestViews.click(activity.get(), "완성 한글 자모 단위로 지우기");
+        assertFalse(KeyboardOptions.resumeHangul(service));
+        assertTrue(KeyboardOptions.deleteCommittedJamo(service));
+        open(InputType.TYPE_CLASS_TEXT, 0, 1, 1);
+        service.onKey("@backspace");
+        assertEquals("ㄱ뒤", field.getText().toString());
+    }
+
+    @Test public void shiftSwipeMovesTheSelectionEndWithoutChangingTheText() {
+        deliverKeyEvents = true;
+        field.setText("가나다라");
+        open(InputType.TYPE_CLASS_TEXT, 0, 2, 2);
+        service.onKey(KeyGestures.SELECT_START);
+        service.onKey(KeyGestures.SELECT_LEFT);
+        assertEquals(2, field.getSelectionStart());
+        assertEquals(1, field.getSelectionEnd());
+        service.onKey(KeyGestures.SELECT_RIGHT);
+        service.onKey(KeyGestures.SELECT_RIGHT);
+        service.onKey(KeyGestures.SELECT_FINISH);
+        assertEquals(2, field.getSelectionStart());
+        assertEquals(3, field.getSelectionEnd());
+        assertEquals("가나다라", field.getText().toString());
+    }
+
+    @Test public void reportedCaretTapExtendsFromHeldShiftAndStopsOnCancel() {
+        field.setText("가나다라마");
+        open(InputType.TYPE_CLASS_TEXT, 0, 2, 2);
+        service.onKey(KeyGestures.SELECT_START);
+        field.setSelection(4);
+        service.onUpdateSelection(2, 2, 4, 4, -1, -1);
+        assertEquals(2, field.getSelectionStart());
+        assertEquals(4, field.getSelectionEnd());
+        field.setSelection(1);
+        service.onUpdateSelection(2, 4, 1, 1, -1, -1);
+        assertEquals(2, field.getSelectionStart());
+        assertEquals(1, field.getSelectionEnd());
+        service.onKey(KeyGestures.SELECT_CANCEL);
+        field.setSelection(3);
+        service.onUpdateSelection(2, 1, 3, 3, -1, -1);
+        assertEquals(3, field.getSelectionStart());
+        assertEquals(3, field.getSelectionEnd());
+    }
+
+    @Test @Config(sdk = 35)
+    public void floatingToolbarRequestKeepsTheExactSelectedCharacters() {
+        field.setText("가나다라");
+        open(InputType.TYPE_CLASS_TEXT, 0, 1, 3);
+        EditorInfo info = service.getCurrentInputEditorInfo();
+        info.setSupportedHandwritingGestures(java.util.List.of(SelectRangeGesture.class));
+        var characters = new SegmentFinder.PrescribedSegmentFinder(new int[]{0, 1, 1, 2, 2, 3, 3, 4});
+        var line = new SegmentFinder.PrescribedSegmentFinder(new int[]{0, 4});
+        Matrix screen = new Matrix();
+        screen.setTranslate(100, 200);
+        TextBoundsInfo geometry = new TextBoundsInfo.Builder(0, 4)
+                .setMatrix(screen)
+                .setCharacterBounds(new float[]{0, 0, 10, 20, 10, 0, 20, 20, 20, 0, 30, 20, 30, 0, 40, 20})
+                .setCharacterFlags(new int[4]).setCharacterBidiLevel(new int[4])
+                .setGraphemeSegmentFinder(characters).setWordSegmentFinder(line).setLineSegmentFinder(line).build();
+        java.util.ArrayList<SelectRangeGesture> requests = new java.util.ArrayList<>();
+        InputConnection connection = new InputConnectionWrapper(service.getCurrentInputConnection(), false) {
+            @Override public void requestTextBoundsInfo(RectF bounds, java.util.concurrent.Executor executor,
+                                                         java.util.function.Consumer<TextBoundsInfoResult> receiver) {
+                executor.execute(() -> receiver.accept(new TextBoundsInfoResult(TextBoundsInfoResult.CODE_SUCCESS, geometry)));
+            }
+
+            @Override public void performHandwritingGesture(HandwritingGesture gesture, java.util.concurrent.Executor executor,
+                                                             java.util.function.IntConsumer result) {
+                requests.add((SelectRangeGesture) gesture);
+            }
+        };
+        SelectionToolbar.show(service, field, connection, () -> false);
+        SelectionToolbar.show(service, field, connection, () -> true);
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertEquals(1, requests.size());
+        assertEquals(115f, requests.get(0).getSelectionStartArea().centerX(), 0.01f);
+        assertEquals(125f, requests.get(0).getSelectionEndArea().centerX(), 0.01f);
+        assertEquals(210f, requests.get(0).getSelectionStartArea().centerY(), 0.01f);
+        assertEquals("나다", field.getText().subSequence(field.getSelectionStart(), field.getSelectionEnd()).toString());
+    }
+
+    @Test @Config(sdk = 35)
+    public void editorWithoutNativeSelectionGestureUsesFallbackOnce() {
+        field.setText("가나다라");
+        open(InputType.TYPE_CLASS_TEXT, 0, 1, 3);
+        service.getCurrentInputEditorInfo().setSupportedHandwritingGestures(java.util.Collections.emptyList());
+        java.util.concurrent.atomic.AtomicInteger fallbacks = new java.util.concurrent.atomic.AtomicInteger();
+        SelectionToolbar.show(service, field, service.getCurrentInputConnection(), () -> false, fallbacks::incrementAndGet);
+        SelectionToolbar.show(service, field, service.getCurrentInputConnection(), () -> true, fallbacks::incrementAndGet);
+        assertEquals(1, fallbacks.get());
+    }
+
+    @Test public void fallbackPopupOpensAndCopiesThroughTheHostEditor() {
+        field.setText("가나다라");
+        open(InputType.TYPE_CLASS_TEXT, 0, 1, 3);
+        activity.get().addContentView(panel, new ViewGroup.LayoutParams(360, 250));
+        panel.layout(0, 0, 360, 250);
+        java.util.ArrayList<Integer> actions = new java.util.ArrayList<>();
+        InputConnection connection = new InputConnectionWrapper(service.getCurrentInputConnection(), false) {
+            @Override public boolean performContextMenuAction(int action) {
+                actions.add(action);
+                return true;
+            }
+        };
+        android.widget.PopupWindow[] menu = new android.widget.PopupWindow[1];
+        menu[0] = SelectionActions.show(panel, connection, () -> menu[0].dismiss());
+        assertTrue(menu[0].isShowing());
+        ((ViewGroup) menu[0].getContentView()).getChildAt(1).performClick();
+        assertEquals(java.util.List.of(android.R.id.copy), actions);
+        assertFalse(menu[0].isShowing());
+        assertEquals(1, field.getSelectionStart());
+        assertEquals(3, field.getSelectionEnd());
+    }
+
+    @Test public void resumingExistingTextDoesNotGiveCorrectionOwnershipOfThatWord() {
+        TypingOptions.addRule(service, "과학", "과목");
+        TypingOptions.addRule(service, "계석", "계속");
+        field.setText("기존 고");
+        open(InputType.TYPE_CLASS_TEXT, 0, field.length(), field.length());
+        type("ㅏㅎㅏㄱ");
+        service.onKey("@space");
+        assertEquals("기존 과학 ", field.getText().toString());
+        type("ㄱㅖㅅㅓㄱ");
+        service.onKey("@space");
+        assertEquals("기존 과학 계속 ", field.getText().toString());
     }
 
     @Test public void registeredRuleCommitsAndUndoRetainsBoundary() {
@@ -172,12 +388,12 @@ public class CorrectionFlowTest {
         assertEquals("가나다라\n", field.getText().toString());
     }
 
-    @Test public void spellingIsSuggestedOnBoundaryAndRemainsAvailableAfterUndo() {
+    @Test public void spellingIsSuggestedWhileTypingAndRemainsAvailableAfterUndo() {
         SpellBook.setAutomatic(service, false);
         TypingOptions.setSuggestions(service,false);
         open(InputType.TYPE_CLASS_TEXT,0);
         type("ㄷㅗㅣㅇㅛ");
-        assertNull(suggestion(panel));
+        assertEquals("돼요", ((TextView)suggestion(panel)).getText().toString());
         service.onKey("@space");
         assertEquals("되요 ", field.getText().toString());
         assertEquals("돼요", ((TextView)suggestion(panel)).getText().toString());
@@ -191,6 +407,60 @@ public class CorrectionFlowTest {
         service.onKey("@space");
         assertEquals("되요 되요 ", field.getText().toString());
         assertEquals("돼요", ((TextView)suggestion(panel)).getText().toString());
+    }
+
+    @Test public void automaticSpellingShowsResultInToolbarThenExpires() {
+        SpellBook.setAutomatic(service, true);
+        open(InputType.TYPE_CLASS_TEXT, 0);
+        type("ㅂㅐㄱㅔ");
+        assertEquals("배게", field.getText().toString());
+        assertEquals("베개", ((TextView) suggestion(panel)).getText().toString());
+        assertTrue(suggestion(panel).isClickable());
+        service.onKey("@space");
+        assertEquals("베개 ", field.getText().toString());
+        View chip = suggestion(panel);
+        assertEquals("베개", ((TextView) chip).getText().toString());
+        assertFalse(chip.isClickable());
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                .idleFor(java.time.Duration.ofMillis(350));
+        assertNull(suggestion(panel));
+        service.onKey("@backspace");
+        assertEquals("배게 ", field.getText().toString());
+    }
+
+    @Test public void spellingChipAppliesBeforeAnySeparator() {
+        open(InputType.TYPE_CLASS_TEXT, 0);
+        type("ㅂㅐㄱㅔ");
+        assertEquals("베개", ((TextView) suggestion(panel)).getText().toString());
+        assertTrue(suggestion(panel).performClick());
+        assertEquals("베개", field.getText().toString());
+    }
+
+    @Test public void doubleSpaceCancelsAutomaticSpellingAndKeepsOneSpace() {
+        SpellBook.setAutomatic(service, true);
+        open(InputType.TYPE_CLASS_TEXT, 0);
+        type("ㅂㅐㄱㅔ");
+        service.onKey("@space");
+        assertEquals("베개 ", field.getText().toString());
+        service.onKey("@space");
+        assertEquals("배게 ", field.getText().toString());
+        String ruleId = SpellBook.suggest(service, "배게").ruleIds.get(0);
+        assertEquals(1, SpellBook.stats(service, ruleId).undone);
+        service.onKey("@space");
+        assertEquals("배게  ", field.getText().toString());
+    }
+
+    @Test public void spaceAfterTheDoubleSpaceWindowInsertsAnotherSpace() {
+        SpellBook.setAutomatic(service, true);
+        open(InputType.TYPE_CLASS_TEXT, 0);
+        type("ㅂㅐㄱㅔ");
+        service.onKey("@space");
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                .idleFor(java.time.Duration.ofMillis(600));
+        service.onKey("@space");
+        assertEquals("베개  ", field.getText().toString());
+        String ruleId = SpellBook.suggest(service, "배게").ruleIds.get(0);
+        assertEquals(0, SpellBook.stats(service, ruleId).undone);
     }
 
     @Test public void typoRuleWinsWhenSpellingMatchesSameWord() {

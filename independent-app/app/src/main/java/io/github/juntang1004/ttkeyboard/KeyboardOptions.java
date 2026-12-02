@@ -13,6 +13,8 @@ final class KeyboardOptions {
     static final String CONTRAST = "contrast";
     private static final String HEIGHT = "height_percent";
     private static final String NUMBERS = "number_row";
+    private static final String RESUME_HANGUL = "resume_hangul";
+    private static final String DELETE_COMMITTED_JAMO = "delete_committed_jamo";
     private static final String THEME = "theme";
     private static final String KEY_SOUND = "key_sound";
     private static final String KEY_VIBRATION = "key_vibration";
@@ -39,6 +41,26 @@ final class KeyboardOptions {
 
     static boolean numberRow(Context context) {
         return prefs(context).getBoolean(NUMBERS, false);
+    }
+
+    static boolean resumeHangul(Context context) {
+        return prefs(context).getBoolean(RESUME_HANGUL, true);
+    }
+
+    static void setResumeHangul(Context context, boolean enabled) {
+        SharedPreferences options = prefs(context);
+        SharedPreferences.Editor update = options.edit().putBoolean(RESUME_HANGUL, enabled);
+        if (!options.contains(DELETE_COMMITTED_JAMO))
+            update.putBoolean(DELETE_COMMITTED_JAMO, deleteCommittedJamo(context));
+        update.apply();
+    }
+
+    static boolean deleteCommittedJamo(Context context) {
+        return prefs(context).getBoolean(DELETE_COMMITTED_JAMO, resumeHangul(context));
+    }
+
+    static void setDeleteCommittedJamo(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(DELETE_COMMITTED_JAMO, enabled).apply();
     }
 
     static void setNumberRow(Context context, boolean visible) {

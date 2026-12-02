@@ -17,6 +17,24 @@ import org.robolectric.annotation.Config;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28)
 public class CompositionCompatibilityTest {
+    @Test public void deletingTheVowelReattachesTheFinalConsonantAcrossTheSplit() {
+        Field field = new Field(InputType.TYPE_CLASS_TEXT, false);
+        for (char key : "ㅌㅡㄱㅜ".toCharArray()) field.key(String.valueOf(key));
+        assertEquals("트구", field.text());
+        field.key("@backspace");
+        assertEquals("특", field.text());
+        field.key("@backspace");
+        assertEquals("트", field.text());
+    }
+
+    @Test public void deletingTheVowelRestoresACompoundFinalConsonant() {
+        Field field = new Field(InputType.TYPE_CLASS_TEXT, false);
+        for (char key : "ㄱㅏㅂㅅㅏ".toCharArray()) field.key(String.valueOf(key));
+        assertEquals("갑사", field.text());
+        field.key("@backspace");
+        assertEquals("값", field.text());
+    }
+
     @Test public void passwordAcceptsHangulAndNeverExposesAnEditorComposingSpan() {
         for (int variation : new int[]{InputType.TYPE_TEXT_VARIATION_PASSWORD,
                 InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD}) {

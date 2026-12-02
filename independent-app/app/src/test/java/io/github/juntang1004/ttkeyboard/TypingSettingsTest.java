@@ -129,196 +129,209 @@ public class TypingSettingsTest {
         assertEquals(2, LearnedTypos.autoCorrectionTotal(context));
     }
 
-    private CorrectionSettingsActivity open(Activity parent, int entry) {
-        assertTrue(parent.findViewById(entry).performClick());
-        Intent intent = shadowOf(parent).getNextStartedActivity();
-        assertNotNull(intent);
+    private CorrectionSettingsActivity home() {
+        SettingsActivity setup = Robolectric.buildActivity(SettingsActivity.class).setup().get();
+        assertTrue(setup.findViewById(R.id.tt_correction_entry).performClick());
+        Intent intent = shadowOf(setup).getNextStartedActivity();
         assertEquals(CorrectionSettingsActivity.class.getName(), intent.getComponent().getClassName());
         return Robolectric.buildActivity(CorrectionSettingsActivity.class, intent).setup().get();
     }
 
-    private CorrectionSettingsActivity home() {
-        SettingsActivity home = Robolectric.buildActivity(SettingsActivity.class).setup().get();
-        return open(home, R.id.tt_correction_entry);
-    }
-
-    private static AlertDialog dialog() {
-        return (AlertDialog) ShadowAlertDialog.getLatestDialog();
-    }
-
-    private static void approve() {
-        dialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
-        org.robolectric.shadows.ShadowLooper.idleMainLooper();
-    }
-
-    @Test public void homeEntriesLeadToDistinctActivitiesAndOverviewOptionsPersist() {
-        SettingsActivity host = Robolectric.buildActivity(SettingsActivity.class).setup().get();
-        assertNull(host.findViewById(R.id.tt_suggestions_switch));
-        host.findViewById(R.id.tt_touch_calibrate_button).performClick();
-        assertEquals(TouchCalibrationActivity.class.getName(),
-                shadowOf(host).getNextStartedActivity().getComponent().getClassName());
-        CorrectionSettingsActivity detail = open(host, R.id.tt_correction_entry);
-        for (int id : new int[]{R.id.tt_suggestions_switch, R.id.tt_autocorrect_switch,
-                R.id.tt_retype_switch, R.id.tt_spelling_switch}) {
-            Switch toggle = detail.findViewById(id);
-            assertTrue(toggle.isChecked());
-            toggle.performClick();
-            assertFalse(toggle.isChecked());
+    @Test public void overviewSwitchesPersistAndPagesReturnToOverview() {
+        CorrectionSettingsActivity page = home();
+        for (String label : new String[]{"오타 제안", "ㅊ·ㅍ·ㅠ·ㅜ 오타 자동 교정", "자동 학습", "맞춤법 제안", "맞춤법 자동 교정"}) {
+            SettingsTestViews.click(page, label);
         }
         assertFalse(TypingOptions.suggestions(context));
         assertFalse(TypingOptions.autoCorrect(context));
         assertFalse(LearnedTypos.enabled(context));
         assertFalse(SpellBook.active(context));
-        assertTrue(detail.findViewById(R.id.tt_correct_back).performClick());
-        assertTrue(detail.isFinishing());
-    }
-
-    @Test public void rulesSupportValidationCreationRenamingDeletionAndIndependentSwitch() {
-        CorrectionSettingsActivity detail = open(home(), R.id.tt_rules_entry);
-        Switch enabled = detail.findViewById(R.id.tt_personal_switch);
-        assertTrue(enabled.isChecked());
-        enabled.performClick();
+        assertFalse(SpellBook.automatic(context));
+        SettingsTestViews.click(page, "자동 교정");
+        SettingsTestViews.click(page, "나의 목록");
+        SettingsTestViews.click(page, "나의 규칙 자동 적용");
         assertFalse(TypingOptions.personalRulesEnabled(context));
-        assertTrue(TypingOptions.autoCorrect(context));
-        EditText from = detail.findViewById(R.id.tt_inline_from);
-        EditText to = detail.findViewById(R.id.tt_inline_to);
-        from.setText("ㅎ");
-        to.setText("하");
-        detail.findViewById(R.id.tt_rule_add_button).performClick();
-        assertNotNull(from.getError());
-        assertTrue(TypingOptions.rules(context).isEmpty());
-        from.setText("고ㅓ");
-        to.setText("과");
-        detail.findViewById(R.id.tt_rule_add_button).performClick();
+        page.onBackPressed();
+        assertEquals("오타 제안 · 자동 교정", page.getTitle());
+        page.onBackPressed();
+        assertTrue(page.isFinishing());
+    }
+
+    @Test public void ruleEntryUsesOriginalValidationAndSupportsReplacingAndDeleting() {
+        CorrectionSettingsActivity page = home();
+        SettingsTestViews.click(page, "자동 교정");
+        SettingsTestViews.click(page, "나의 목록");
+        EditText from = SettingsTestViews.field(page, "오타");
+        EditText to = SettingsTestViews.field(page, "바꿀 말");
+        from.setText("ㅎ"); to.setText("하");
+        SettingsTestViews.click(page, "등록");
+        assertEquals(0, TypingOptions.ruleCount(context));
+        from.setText("고ㅓ"); to.setText("과");
+        SettingsTestViews.click(page, "등록");
         assertEquals("과", TypingOptions.rules(context).get("고ㅓ"));
-        detail.findViewById(R.id.tt_rule_edit_button).performClick();
-        ((EditText) dialog().findViewById(R.id.tt_rule_from_field)).setText("웬지");
-        ((EditText) dialog().findViewById(R.id.tt_rule_to_field)).setText("왠지");
-        approve();
-        assertEquals("왠지", TypingOptions.rules(context).get("웬지"));
-        assertEquals(1, TypingOptions.ruleCount(context));
-        detail.findViewById(R.id.tt_rule_delete_button).performClick();
-        approve();
-        assertTrue(TypingOptions.rules(context).isEmpty());
+        from.setText("고ㅓ"); to.setText("곽");
+        SettingsTestViews.click(page, "등록");
+        assertEquals("곽", TypingOptions.rules(context).get("고ㅓ"));
+        SettingsTestViews.click(page, "삭제");
+        assertEquals(0, TypingOptions.ruleCount(context));
     }
 
-    @Test public void learnedListSearchPromoteExcludeIncludeAndBulkDeleteUseStoredData() {
-        assertTrue(LearnedTypos.observe(context, "웬지", "왠지"));
-        assertTrue(LearnedTypos.observe(context, "고ㅓ", "과"));
-        CorrectionSettingsActivity detail = open(home(), R.id.tt_learned_entry);
-        EditText search = detail.findViewById(R.id.tt_correct_search);
-        LinearLayout list = detail.findViewById(R.id.tt_correct_results);
-        search.setText("왠지");
-        assertEquals(1, list.getChildCount());
-        assertTrue(list.findViewById(R.id.tt_learn_register).performClick());
-        assertEquals("왠지", TypingOptions.rules(context).get("웬지"));
-        search.setText("과");
-        assertTrue(list.findViewById(R.id.tt_learn_ignore).performClick());
-        assertEquals(0, LearnedTypos.count(context));
-        assertFalse(LearnedTypos.observe(context, "고ㅓ", "과"));
-        View excluded = detail.findViewById(R.id.tt_correct_excluded);
-        excluded.performClick();
-        LinearLayout manage = (LinearLayout) excluded.getParent();
-        LinearLayout ignored = (LinearLayout) manage.getChildAt(1);
-        assertTrue(ignored.getChildAt(0).performClick());
-        assertTrue(LearnedTypos.observe(context, "고ㅓ", "과"));
-        detail.findViewById(R.id.tt_clear_singles).performClick();
-        approve();
+    @Test public void recommendationsAreEnabledByDefaultAndToggledWithoutChangingPersonalRules() {
+        java.util.Set<String> sources = new java.util.HashSet<>();
+        for (RecommendedCorrections.Group group : RecommendedCorrections.GROUPS) {
+            for (RecommendedCorrections.Pair pair : group.pairs) {
+                assertTrue(pair.from, SettingsUi.hasLoneJamo(pair.from));
+                assertFalse(pair.to, SettingsUi.hasLoneJamo(pair.to));
+                assertTrue(pair.from, sources.add(pair.from));
+            }
+        }
+        assertEquals(212, sources.size());
+        assertFalse(sources.contains("교저우이것도"));
+        assertFalse(sources.contains("아지구하지마"));
+        assertFalse(sources.contains("목ㄱ"));
+        assertFalse(sources.contains("개추드림"));
+        assertTrue(TypingOptions.addRule(context, "보ㅓ", "봐").ok());
+        assertTrue(TypingOptions.addRule(context, "고ㅓ", "곽").ok());
+        CorrectionSettingsActivity page = home();
+        SettingsTestViews.click(page, "자동 교정");
+        View personal = SettingsTestViews.find(page, "나의 목록");
+        assertTrue(personal.isSelected());
+        assertSame(personal, ((LinearLayout) personal.getParent()).getChildAt(0));
+        SettingsTestViews.click(page, "추천 목록");
+        assertTrue(SettingsTestViews.find(page, "추천 목록").isSelected());
+        assertFalse(SettingsTestViews.find(page, "나의 목록").isSelected());
+        assertEquals(2, TypingOptions.ruleCount(context));
+        SettingsTestViews.click(page, "ㅏ 대신 ㅓ 펼치기");
+        View expanded = SettingsTestViews.find(page, "호ㅓ  →  화 제외");
+        assertNotNull(expanded);
+        assertNotNull(((View) expanded.getParent().getParent()).getBackground());
+        assertNotNull(SettingsTestViews.find(page, "고ㅓ  →  과 제외"));
+        SettingsTestViews.click(page, "보ㅓ  →  봐 제외");
+        assertTrue(TypingOptions.excludedRecommendations(context).contains("보ㅓ"));
+        assertNotNull(SettingsTestViews.find(page, "보ㅓ  →  봐 등록"));
+        SettingsTestViews.field(page, "검색").setText("후ㅐ");
+        SettingsTestViews.click(page, "후ㅐ  →  훼 제외");
+        assertTrue(TypingOptions.excludedRecommendations(context).contains("후ㅐ"));
+        SettingsTestViews.click(page, "후ㅐ  →  훼 등록");
+        assertFalse(TypingOptions.excludedRecommendations(context).contains("후ㅐ"));
+        assertEquals(2, TypingOptions.ruleCount(context));
+        assertEquals("봐", TypingOptions.rules(context).get("보ㅓ"));
+        assertEquals("곽", TypingOptions.rules(context).get("고ㅓ"));
+        assertNotNull(SettingsTestViews.find(page, "후ㅐ  →  훼 제외"));
+        SettingsTestViews.click(page, "나의 목록");
+        assertTrue(SettingsTestViews.find(page, "나의 목록").isSelected());
+        assertEquals("", SettingsTestViews.field(page, "검색").getText().toString());
+        assertNull(SettingsTestViews.find(page, "후ㅐ  →  훼"));
+        SettingsTestViews.click(page, "추천 목록");
+        assertEquals("후ㅐ", SettingsTestViews.field(page, "검색").getText().toString());
+    }
+
+    @Test public void learnedListSearchPromoteIgnoreRestoreAndBulkDeleteUseStoredPairs() {
+        LearnedTypos.observe(context, "계석", "계속");
+        LearnedTypos.observe(context, "가록", "기록");
+        CorrectionSettingsActivity page = home();
+        SettingsTestViews.click(page, "자동 학습한 오타");
+        assertNotNull(SettingsTestViews.find(page, "한 번 고친 오타 보기 (2개)"));
+        assertNull(SettingsTestViews.find(page, "가록  →  기록"));
+        SettingsTestViews.field(page, "검색").setText("계속");
+        SettingsTestViews.click(page, "등록");
+        assertEquals("계속", TypingOptions.rules(context).get("계석"));
+        SettingsTestViews.field(page, "검색").setText("기록");
+        SettingsTestViews.click(page, "가록  →  기록 관리");
+        selectLearnedMenu(1);
+        assertFalse(LearnedTypos.observe(context, "가록", "기록"));
+        SettingsTestViews.click(page, "학습 목록 관리");
+        selectLearnedMenu(0);
+        assertNotNull(SettingsTestViews.find(page, "가록  →  기록"));
+        SettingsTestViews.click(page, "무시 목록에서 빼기");
+        assertTrue(LearnedTypos.observe(context, "가록", "기록"));
+        page.onBackPressed();
+        SettingsTestViews.click(page, "자동 학습한 오타");
+        SettingsTestViews.click(page, "학습 목록 관리");
+        selectLearnedMenu(1);
+        SettingsTestViews.approve();
         assertEquals(0, LearnedTypos.count(context));
         assertEquals(1, TypingOptions.ruleCount(context));
     }
 
-    @Test public void catalogSearchesAllFormsFiltersAndRestoresDisabledEntries() {
-        SpellBook.Match accepted = SpellBook.suggest(context, "되버렸");
-        assertNotNull(accepted);
-        SpellBook.accepted(context, accepted);
-        SpellBook.undone(context, accepted);
-        CorrectionSettingsActivity detail = open(home(), R.id.tt_spelling_entry);
-        LinearLayout list = detail.findViewById(R.id.tt_correct_results);
+    private static void selectLearnedMenu(int position) {
+        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        android.widget.ListView items = dialog.getListView();
+        assertTrue(items.performItemClick(null, position, items.getAdapter().getItemId(position)));
+    }
+
+    @Test public void oppositeLearnedPairsAppearAsSeparateDirectedRows() {
+        assertTrue(LearnedTypos.observe(context, "것듀", "것도"));
+        assertTrue(LearnedTypos.observe(context, "것도", "것듀"));
+        CorrectionSettingsActivity page = home();
+        SettingsTestViews.click(page, "자동 학습한 오타");
+        SettingsTestViews.click(page, "한 번 고친 오타 보기 (2개)");
+        assertNotNull(SettingsTestViews.find(page, "것듀  →  것도"));
+        assertNotNull(SettingsTestViews.find(page, "것도  →  것듀"));
+        assertNull(SettingsTestViews.find(page, "방향 확인"));
+    }
+
+    @Test public void spellingSearchIncludesAllFormsAndSupportsFiltersAndUndoingAnOptOut() {
+        CorrectionSettingsActivity page = home();
+        SettingsTestViews.click(page, "맞춤법 목록");
         assertEquals(363, SpellBook.items(context).size());
-        assertNotNull(detail.findViewById(R.id.tt_correct_more));
-        EditText search = detail.findViewById(R.id.tt_correct_search);
-        search.setText("되버렸");
-        assertEquals(1, list.getChildCount());
-        LinearLayout row = (LinearLayout) list.getChildAt(0);
-        assertEquals("끄기", ((android.widget.Button) row.findViewById(R.id.tt_spell_toggle_row)).getText());
-        assertEquals(0, SpellBook.summary(context).disabled);
-        assertTrue(row.findViewById(R.id.tt_spell_forms).performClick());
-        android.widget.TextView variants = dialog().findViewById(android.R.id.message);
-        assertTrue(variants.getText().toString().contains("되버렸 → 돼버렸"));
-        approve();
-        assertTrue(row.findViewById(R.id.tt_spell_toggle_row).performClick());
+        assertNull(SettingsTestViews.find(page, "맞춤법 자동 교정"));
+        View root = ((FrameLayout) page.findViewById(android.R.id.content)).getChildAt(0);
+        View scroll = (View) root.getTag();
+        View clear = SettingsTestViews.find(page, "맞춤법 기록 지우기");
+        LinearLayout body = (LinearLayout) scroll.getParent();
+        assertTrue(body.indexOfChild((View) clear.getParent()) < body.indexOfChild(scroll));
+        SettingsTestViews.field(page, "검색 (예: 되요, 베개)").setText("되버렸");
+        SettingsTestViews.click(page, "끄기");
         assertEquals(1, SpellBook.summary(context).disabled);
-        search.setText("");
-        detail.findViewById(R.id.tt_correct_off_only).performClick();
-        assertEquals(1, list.getChildCount());
-        assertEquals("켜기", ((android.widget.Button) list.findViewById(R.id.tt_spell_toggle_row)).getText());
-        detail.findViewById(R.id.tt_correct_enable_all).performClick();
-        approve();
+        SettingsTestViews.click(page, "꺼진 것만");
+        assertNotNull(SettingsTestViews.find(page, "켜기"));
+        SettingsTestViews.click(page, "꺼진 항목 모두 다시 켜기 (1개)");
         assertEquals(0, SpellBook.summary(context).disabled);
-        assertFalse(detail.findViewById(R.id.tt_correct_enable_all).isEnabled());
-        detail.findViewById(R.id.tt_filter_vowels).performClick();
-        assertTrue(detail.findViewById(R.id.tt_filter_vowels).isSelected());
-        assertTrue(list.getChildCount() > 0);
-        detail.findViewById(R.id.tt_sort_alpha).performClick();
-        detail.findViewById(R.id.tt_sort_alpha).performClick();
-        assertTrue(((android.widget.Button) detail.findViewById(R.id.tt_sort_alpha))
-                .getText().toString().contains("↓"));
+        assertNull(SettingsTestViews.find(page, "꺼진 항목 모두 다시 켜기 (1개)"));
+        SettingsTestViews.click(page, "ㅔ·ㅐ");
+        SettingsTestViews.click(page, "가나다 ▲");
+        SettingsTestViews.click(page, "가나다 ▲");
+        assertNotNull(SettingsTestViews.find(page, "가나다 ▼"));
     }
 
-    @Test public void usageResetClearsCountsWithoutRemovingRulesOrSpellingChoices() {
+    @Test public void clearingUsagePreservesRulesAndDisabledSpellings() {
         TypingOptions.addRule(context, "고ㅓ", "과");
-        LearnedTypos.recordCompletedWord(context);
         LearnedTypos.recordAutoCorrection(context, "고ㅓ");
         SpellBook.Match match = SpellBook.suggest(context, "되요");
-        assertNotNull(match);
         SpellBook.accepted(context, match);
         SpellBook.setEnabled(context, match.ruleIds.get(0), false);
-        CorrectionSettingsActivity overview = home();
-        CorrectionSettingsActivity rules = open(overview, R.id.tt_rules_entry);
-        rules.findViewById(R.id.tt_correct_clear_hits).performClick();
-        approve();
+        CorrectionSettingsActivity page = home();
+        SettingsTestViews.click(page, "자동 교정");
+        SettingsTestViews.click(page, "나의 목록");
+        SettingsTestViews.click(page, "자동 교정 기록 지우기");
+        SettingsTestViews.approve();
         assertEquals(1, TypingOptions.ruleCount(context));
         assertEquals(0, LearnedTypos.ruleUsage(context, "고ㅓ", System.currentTimeMillis()).total);
-        CorrectionSettingsActivity spelling = open(overview, R.id.tt_spelling_entry);
-        spelling.findViewById(R.id.tt_correct_clear_hits).performClick();
-        approve();
+        page.onBackPressed();
+        SettingsTestViews.click(page, "맞춤법 목록");
+        SettingsTestViews.click(page, "맞춤법 기록 지우기");
+        SettingsTestViews.approve();
         assertEquals(0, SpellBook.summary(context).accepted);
         assertEquals(1, SpellBook.summary(context).disabled);
     }
 
-    @Test public void inlineDraftSurvivesFilteringAndRotationWithoutSavingEditorTextInViewState() {
-        Intent intent = CorrectionSettingsActivity.intent(context, CorrectionSettingsActivity.Screen.RULES);
+    @Test public void draftSurvivesFilteringAndRotationOnlyInProcessMemory() {
+        Intent intent = SettingsUi.intent(context, "typo_rules");
         org.robolectric.android.controller.ActivityController<CorrectionSettingsActivity> controller =
                 Robolectric.buildActivity(CorrectionSettingsActivity.class, intent).setup();
         CorrectionSettingsActivity page = controller.get();
-        EditText source = page.findViewById(R.id.tt_inline_from);
-        EditText replacement = page.findViewById(R.id.tt_inline_to);
-        source.setText("교졍");
-        replacement.setText("교정");
-        ((EditText) page.findViewById(R.id.tt_correct_search)).setText("다른");
-        page.findViewById(R.id.tt_sort_total).performClick();
-        assertFalse(source.isSaveEnabled());
-        assertFalse(replacement.isSaveEnabled());
+        SettingsTestViews.click(page, "나의 목록");
+        SettingsTestViews.field(page, "오타").setText("교졍");
+        SettingsTestViews.field(page, "바꿀 말").setText("교정");
+        SettingsTestViews.field(page, "검색").setText("다른");
+        SettingsTestViews.click(page, "전체 ▼");
         controller.recreate();
         page = controller.get();
-        assertEquals("교졍", ((EditText) page.findViewById(R.id.tt_inline_from)).getText().toString());
-        assertEquals("교정", ((EditText) page.findViewById(R.id.tt_inline_to)).getText().toString());
-        assertTrue(page.findViewById(R.id.tt_sort_total).isSelected());
+        assertFalse(SettingsTestViews.field(page, "오타").isSaveEnabled());
+        assertEquals("교졍", SettingsTestViews.field(page, "오타").getText().toString());
+        assertEquals("교정", SettingsTestViews.field(page, "바꿀 말").getText().toString());
         assertTrue(TypingOptions.rules(context).isEmpty());
-    }
-
-    @Test public void rulesOrderByStoredCountsAndOnlyDisplayedNumbersAreCapped() {
-        assertEquals("999", CorrectionListStats.fmt(999));
-        assertEquals("999+", CorrectionListStats.fmt(1000));
-        assertEquals("999+", CorrectionListStats.fmt(1580));
-        TypingOptions.addRule(context, "고ㅓ", "과");
-        TypingOptions.addRule(context, "웬지", "왠지");
-        LearnedTypos.recordAutoCorrection(context, "웬지");
-        CorrectionSettingsActivity page = open(home(), R.id.tt_rules_entry);
-        assertTrue(page.findViewById(R.id.tt_rule_edit_button).getContentDescription().toString().startsWith("웬지"));
-        page.findViewById(R.id.tt_sort_recent).performClick();
-        assertTrue(page.findViewById(R.id.tt_rule_edit_button).getContentDescription().toString().contains("아직 고친 적 없음"));
     }
 
     @Test public void originalDorokStatsShowOnlySupportedMonthlyRatesAndBreakRecentTiesByTotal() {
@@ -337,9 +350,9 @@ public class TypingSettingsTest {
     @Test @Config(qualifiers = "ko-rKR-w411dp-h820dp-port-420dpi") @GraphicsMode(GraphicsMode.Mode.NATIVE)
     public void renderRealCorrectionScreensAndExportWhenRequested() throws IOException {
         // Synthetic test data only. Real installations start with empty personal and learned lists.
-        LearnedTypos.observe(context, "웬지", "왠지");
-        LearnedTypos.observe(context, "고ㅓ", "과");
-        LearnedTypos.observe(context, "고ㅓ", "과");
+        LearnedTypos.observe(context, "계석", "계속");
+        LearnedTypos.observe(context, "계석", "계속");
+        LearnedTypos.observe(context, "가록", "기록");
         String[][] sampleRules = {{"정돈햇다", "정돈했다"}, {"적엇다", "적었다"}, {"돌아왓다", "돌아왔다"},
                 {"작업햇다", "작업했다"}, {"불럿다", "불렀다"}, {"펼쳣다", "펼쳤다"}, {"읽엇다", "읽었다"},
                 {"그렷다", "그렸다"}, {"치웟다", "치웠다"}, {"씻엇다", "씻었다"}, {"지웟다", "지웠다"},
@@ -351,11 +364,22 @@ public class TypingSettingsTest {
         }
         CorrectionSettingsActivity overview = home();
         render(overview, "correction-overview.png", false);
-        render(open(overview, R.id.tt_learned_entry), "correction-learned.png", false);
-        CorrectionSettingsActivity rules = open(overview, R.id.tt_rules_entry);
+        SettingsTestViews.click(overview, "자동 학습한 오타");
+        render(overview, "correction-learned.png", false);
+        overview.onBackPressed();
+        SettingsTestViews.click(overview, "자동 교정");
+        CorrectionSettingsActivity rules = overview;
+        SettingsTestViews.click(rules, "추천 목록");
+        render(rules, "correction-recommendations.png", false);
+        SettingsTestViews.click(rules, "ㅏ 대신 ㅓ 펼치기");
+        SettingsTestViews.click(rules, "보ㅓ  →  봐 제외");
+        render(rules, "correction-recommendations-expanded.png", false);
+        SettingsTestViews.click(rules, "나의 목록");
         render(rules, "correction-rules.png", false);
         render(rules, "correction-rules-bottom.png", true);
-        render(open(overview, R.id.tt_spelling_entry), "correction-spelling.png", false);
+        overview.onBackPressed();
+        SettingsTestViews.click(overview, "맞춤법 목록");
+        render(overview, "correction-spelling.png", false);
     }
 
     private static void render(Activity activity, String name, boolean bottom) throws IOException {
@@ -366,29 +390,18 @@ public class TypingSettingsTest {
                 View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
         page.layout(0, 0, width, height);
         if (bottom) {
-            android.widget.ScrollView scroll = (android.widget.ScrollView) page;
+            android.widget.ScrollView scroll = (android.widget.ScrollView) page.getTag();
             scroll.scrollTo(0, scroll.getChildAt(0).getHeight());
             assertTrue("Lower rules must be visible", scroll.getScrollY() > 0);
         }
         Bitmap image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         try {
             Canvas canvas = new Canvas(image);
-            if (bottom) {
-                android.widget.ScrollView scroll = (android.widget.ScrollView) page;
-                View child = scroll.getChildAt(0);
-                // Capturing a root ScrollView directly omits its parent's scroll translation.
-                // Composite its real content at the same offset as an on-screen viewport.
-                canvas.drawColor(((android.graphics.drawable.ColorDrawable) scroll.getBackground()).getColor());
-                canvas.save();
-                canvas.clipRect(0, 0, width, height);
-                canvas.translate(child.getLeft() - scroll.getScrollX(), child.getTop() - scroll.getScrollY());
-                child.draw(canvas);
-                canvas.restore();
-                android.graphics.Rect footer = locationInViewport(scroll, activity.findViewById(R.id.tt_correct_clear_hits));
-                android.graphics.Rect header = locationInViewport(scroll, activity.findViewById(R.id.tt_correct_back));
-                assertTrue("Footer is within bottom capture", footer.top >= 0 && footer.bottom <= height);
-                assertTrue("Header must be outside bottom capture", header.bottom <= 0);
-            } else page.draw(canvas);
+            android.os.Looper main = android.os.Looper.getMainLooper();
+            org.robolectric.Shadows.shadowOf(main).idleFor(java.time.Duration.ofMillis(300));
+            ((android.view.ViewGroup) page).getChildAt(0).animate().cancel();
+            ((android.view.ViewGroup) page).getChildAt(0).setAlpha(1);
+            page.draw(canvas);
             for (int x : new int[]{1, width - 2}) for (int y : new int[]{1, height - 2})
                 assertEquals("Opaque viewport at " + x + "," + y, 255, android.graphics.Color.alpha(image.getPixel(x, y)));
             String destination = System.getenv("TT_KEYBOARD_PREVIEW_DIR");

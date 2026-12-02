@@ -1,3 +1,5 @@
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:width="24dp" android:height="24dp" android:drawable="@drawable/tt_art_gear"/>
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"     android:width="24dp" android:height="24dp"     android:viewportWidth="24" android:viewportHeight="24">
+    <group android:translateX="-0.153285" android:translateY="-0.153285" android:scaleX="1.012774" android:scaleY="1.012774">
+        <path android:pathData="M8.93,6.23 L9.62,5.62 L10.00,4.16 L14.00,4.16 L14.38,5.62 L15.07,6.23 L15.79,6.62 L16.69,6.87 L18.22,6.46 L20.22,9.71 L19.07,10.75 L18.85,11.61 L18.85,12.39 L19.07,13.25 L20.22,14.29 L18.22,17.54 L16.69,17.13 L15.79,17.38 L15.07,17.77 L14.38,18.38 L14.00,19.84 L10.00,19.84 L9.62,18.38 L8.93,17.77 L8.21,17.38 L7.31,17.13 L5.78,17.54 L3.78,14.29 L4.93,13.25 L5.15,12.39 L5.15,11.61 L4.93,10.75 L3.78,9.71 L5.78,6.46 L7.31,6.87 L8.21,6.62Z M15.2 12a3.2 3.2 0 1 1-6.4 0 3.2 3.2 0 1 1 6.4 0Z" android:strokeColor="#FF23212E" android:strokeWidth="1.974775" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+    </group>
+</vector>

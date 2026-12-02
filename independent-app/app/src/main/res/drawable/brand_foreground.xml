@@ -1,5 +1,9 @@
-<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
-    android:src="@drawable/brand_keycaps_gpt"
-    android:gravity="fill"
-    android:antialias="true"
-    android:filter="true" />
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <bitmap android:src="@drawable/brand_keycaps_gpt"
+            android:gravity="fill"
+            android:antialias="true"
+            android:filter="true" />
+    </item>
+    <item android:drawable="@drawable/brand_glyphs" />
+</layer-list>

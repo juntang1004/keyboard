@@ -442,6 +442,28 @@ public class ImageClipboardTest {
         } finally { session.close(); }
     }
 
+    @Test public void selectedAppTextReplacesThePreviousImageChipWithoutLeavingSelection() throws Exception {
+        ImageClipboardSettings.setEnabled(app, true);
+        EditorInfo text = editor();
+        text.packageName = "synthetic.notes";
+        Session session = new Session(text);
+        try {
+            copy(note(0xff112233), 1_000);
+            assertTrue(session.controller.toolbarChip().image);
+            EditorInfo selection = new EditorInfo();
+            selection.packageName = text.packageName;
+            selection.inputType = InputType.TYPE_NULL;
+            selection.initialSelStart = selection.initialSelEnd = -1;
+            session.restart(selection);
+            session.controller.setActive(false);
+            assertTrue(session.controller.toolbarChip().image);
+            copy(ClipData.newPlainText("본문", "새로 복사한 글"), 2_000);
+            assertFalse(session.controller.toolbarChip().image);
+            assertEquals("새로 복사", session.controller.toolbarChip().label);
+            assertNull(session.controller.chip());
+        } finally { session.close(); }
+    }
+
     @Test public void samsungNotesObjectEditorWithViewIdCanCollectImagesButNotText() throws Exception {
         ImageClipboardSettings.setEnabled(app, true);
         assertFalse(AutoScreenshots.hasPhotoAccess(app));

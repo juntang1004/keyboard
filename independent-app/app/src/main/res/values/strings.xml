@@ -10,6 +10,8 @@
         <item name="android:backgroundDimEnabled">false</item>
     </style>
     <string name="app_name">ㅜㅜ키보드</string>
+    <string name="tt_selection_mode">선택모드</string>
+    <string name="tt_toolbar_undo">되돌리기</string>
     <string name="tt_switch_to_this_keyboard">%1$s로 바꾸기</string>
     <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>

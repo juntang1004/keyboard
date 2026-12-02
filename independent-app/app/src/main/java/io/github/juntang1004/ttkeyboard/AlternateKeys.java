@@ -131,14 +131,39 @@ final class AlternateKeys {
         selected = 0;
         colorCandidates();
         int height = Math.max(view.getHeight(), dp(40));
-        popup = new PopupWindow(candidates, width, height, false);
+        showPopup(candidates, width, height, origin[0] + left, keyPosition[1]);
+        return true;
+    }
+
+    void showHint(View key, int label, int color, int textColor) {
+        if (!key.isAttachedToWindow()) return;
+        dismiss();
+        TextView hint = new TextView(key.getContext());
+        hint.setText(label);
+        hint.setTextSize(15);
+        hint.setTextColor(textColor);
+        hint.setGravity(Gravity.CENTER);
+        GradientDrawable face = new GradientDrawable();
+        face.setColor(color);
+        face.setCornerRadius(dp(7));
+        hint.setBackground(face);
+        int[] origin = new int[2], position = new int[2];
+        panel.getLocationInWindow(origin);
+        key.getLocationInWindow(position);
+        int width = Math.min(panel.getWidth(), Math.max(key.getWidth(), dp(84)));
+        if (width <= 0) return;
+        int x = Math.max(origin[0], Math.min(position[0] + (key.getWidth() - width) / 2,
+                origin[0] + panel.getWidth() - width));
+        showPopup(hint, width, Math.max(key.getHeight(), dp(40)), x, position[1]);
+    }
+
+    private void showPopup(View content, int width, int height, int x, int keyTop) {
+        popup = new PopupWindow(content, width, height, false);
         popup.setTouchable(false);
         popup.setElevation(dp(5));
         popup.setAnimationStyle(0);
         popup.setEnterTransition(null);
-        popup.showAtLocation(panel, Gravity.TOP | Gravity.LEFT, origin[0] + left,
-                Math.max(0, keyPosition[1] - height));
-        return true;
+        popup.showAtLocation(panel, Gravity.TOP | Gravity.LEFT, x, Math.max(0, keyTop - height));
     }
 
     void select(float x) {

@@ -108,7 +108,7 @@ final class ClipPanel extends LinearLayout {
         }
         tile.setContentDescription(item.image ? (enabled ? "이미지" : "이 입력칸에서 사용할 수 없는 이미지") : item.value);
         if (enabled) tile.setOnClickListener(v -> host.paste(item));
-        if (item.image) cardAction(tile, R.drawable.ic_tool_edit, "이미지 편집",
+        if (item.image) cardAction(tile, R.drawable.ic_clip_edit, "이미지 편집",
                 Gravity.TOP, () -> host.edit(item));
         cardAction(tile, R.drawable.ic_clip_trash, "클립보드에서 삭제",
                 Gravity.BOTTOM, () -> MixedClips.remove(c, item));

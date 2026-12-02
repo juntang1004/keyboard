@@ -510,8 +510,6 @@ public final class SettingsUi {
         divider(tb);
         slider(tb, "툴바 아래 간격", 0, 30, tb().getInt("tb_gap", 0), "dp", v -> tb().edit().putInt("tb_gap", v).apply(), null);
         divider(tb);
-        switchRow(tb, "편집", "방향키·전체선택·복사·붙여넣기 화면", tb().getBoolean("tb_edit", true), on -> tb().edit().putBoolean("tb_edit", on).apply());
-        divider(tb);
         switchRow(tb, "문구", "저장한 문구 빠르게 넣기", tb().getBoolean("tb_msg", true), on -> tb().edit().putBoolean("tb_msg", on).apply());
         divider(tb);
         switchRow(tb, "클립보드", "복사한 글 기록", tb().getBoolean("tb_clip", true), on -> tb().edit().putBoolean("tb_clip", on).apply());
@@ -522,9 +520,8 @@ public final class SettingsUi {
         divider(tb);
         switchRow(tb, "음성 입력", "마이크 버튼을 누르면 고르는 창 없이 바로 Google 음성 입력으로 바뀌어요", tb().getBoolean("tb_mic", true), on -> tb().edit().putBoolean("tb_mic", on).apply());
         divider(tb);
-        switchRow(tb, "커서 이동 ◀ ▶", "툴바 오른쪽 좌우 이동 버튼", tb().getBoolean("tb_arrows", true), on -> tb().edit().putBoolean("tb_arrows", on).apply());
-        divider(tb);
-        switchRow(tb, "커서 이동 ▲ ▼", "툴바 오른쪽 위아래 이동 버튼 (좌우와 함께면 ◀ ▶ ▲ ▼ 순서)", tb().getBoolean("tb_updown", false), on -> tb().edit().putBoolean("tb_updown", on).apply());
+        switchRow(tb, "되돌리기", "입력 중인 앱의 마지막 편집을 되돌려요", ToolbarOptions.on(a, ToolbarOptions.UNDO),
+                on -> ToolbarOptions.set(a, ToolbarOptions.UNDO, on));
         divider(tb);
         switchRow(tb, "설정", "툴바 맨 오른쪽 ⚙ 버튼으로 언제든 설정 열기", tb().getBoolean("tb_settings", true), on -> tb().edit().putBoolean("tb_settings", on).apply());
         note(b, "모두 끄면 툴바 줄이 사라져요. 바꾼 설정은 키보드를 다시 열면 적용돼요.");

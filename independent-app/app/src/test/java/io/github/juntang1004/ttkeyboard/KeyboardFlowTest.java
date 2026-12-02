@@ -137,7 +137,7 @@ public class KeyboardFlowTest {
         assertNotNull(field.getLayout());
         assertEquals("The painted EditText has a caret boundary before x",
                 3, field.getLayout().getOffsetToLeftOf(4));
-        press(panel, "커서 왼쪽");
+        service.onKey(KeyGestures.CURSOR_LEFT);
         assertEquals(3, field.getSelectionStart());
         press(panel, "a");
         assertEquals("한글 ax", field.getText().toString());
@@ -341,6 +341,10 @@ public class KeyboardFlowTest {
             assertTrue(commands.isEmpty());
             clock.idleFor(1, TimeUnit.MILLISECONDS);
             assertEquals(java.util.List.of(KeyGestures.SELECT_START), commands);
+            AlternateKeys alternates = org.robolectric.util.ReflectionHelpers.getField(panel, "alternateKeys");
+            android.widget.PopupWindow hint = org.robolectric.util.ReflectionHelpers.getField(alternates, "popup");
+            assertTrue(hint.isShowing());
+            assertEquals("선택모드", ((TextView) hint.getContentView()).getText().toString());
             if (useSecondFinger) {
                 int second = 1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT;
                 swipeEvent(panel, time, MotionEvent.ACTION_POINTER_DOWN | second, y, x, x + 40);
@@ -351,6 +355,7 @@ public class KeyboardFlowTest {
             swipeEvent(panel, time, MotionEvent.ACTION_UP, y, useSecondFinger ? x : x + distance);
             assertEquals(java.util.List.of(KeyGestures.SELECT_START, KeyGestures.SELECT_RIGHT,
                     KeyGestures.SELECT_FINISH), commands);
+            assertFalse(hint.isShowing());
         }
         activity.pause().stop().destroy();
     }

@@ -79,6 +79,7 @@ final class TouchPointers {
                 selectionShift = selectionFinger = this;
                 consumed = gesture = true;
                 drag.activate();
+                panel.showSelectionHint(cell.view);
                 panel.gestureCommand(KeyGestures.SELECT_START);
                 KeyFeedback.vibrate(context());
                 return;
@@ -103,8 +104,8 @@ final class TouchPointers {
                 if (panel.openClipboardFromKey()) consumed = true;
                 return;
             }
-            boolean repeatKey = "@left".equals(key) || "@right".equals(key);
-            if (!repeatKey) {
+            boolean keypadArrow = "@left".equals(key) || "@right".equals(key);
+            if (!keypadArrow) {
                 if (!consumed) choosingAlternate = panel.openAlternates(cell.view);
                 return;
             }
@@ -325,6 +326,7 @@ final class TouchPointers {
         if (finishSelection) {
             if (selectionFinger != null) selectionFinger.endGesture();
             selectionShift = selectionFinger = null;
+            panel.hideSelectionHint();
         } else if (p == selectionFinger) {
             selectionFinger = null;
         }
@@ -368,6 +370,7 @@ final class TouchPointers {
     private void cancelSelection() {
         if (selectionShift == null) return;
         selectionShift = selectionFinger = null;
+        panel.hideSelectionHint();
         panel.gestureCommand(KeyGestures.SELECT_CANCEL);
     }
 }

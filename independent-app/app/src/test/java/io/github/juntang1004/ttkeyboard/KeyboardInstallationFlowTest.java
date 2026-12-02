@@ -163,10 +163,10 @@ public class KeyboardInstallationFlowTest {
             service.onStartInputView(selection, false);
             method.restartInput(readOnly, selection);
             service.onStartInputView(selection, true);
-            for (String tag : new String[]{"@tool:edit", "@tool:phrases", "@clipboard", "@tool:sketch", "@voice", "@pasteclip"}) {
+            for (String tag : new String[]{"@tool:phrases", "@clipboard", "@tool:sketch", "@voice", "@pasteclip"}) {
                 assertEquals(tag, View.VISIBLE, panel.findViewWithTag(tag).getVisibility());
             }
-            assertFalse(panel.findViewWithTag("@tool:edit").isEnabled());
+            assertEquals(View.GONE, panel.findViewWithTag("@undo").getVisibility());
             assertNull(service.toolConnection());
             assertTrue(panel.findViewWithTag("@pasteclip").performClick());
             assertEquals(KeyboardPanel.Tool.CLIPBOARD, panel.openTool());
@@ -176,7 +176,7 @@ public class KeyboardInstallationFlowTest {
 
             method.startInput(editor, original);
             service.onStartInputView(original, false);
-            assertTrue(panel.findViewWithTag("@tool:edit").isEnabled());
+            assertTrue(panel.findViewWithTag("@undo").isEnabled());
             assertTrue(panel.findViewWithTag("@pasteclip").performClick());
             assertEquals("입력란복사한 글", field.getText().toString());
 

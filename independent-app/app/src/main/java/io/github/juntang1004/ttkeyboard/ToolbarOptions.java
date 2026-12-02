@@ -3,14 +3,11 @@ package io.github.juntang1004.ttkeyboard;
 import android.content.Context;
 import android.content.SharedPreferences;
 
-/**
- * Toolbar on/off options of DOROK 4.3.1 Ext.applyLayoutOptions(): every tool defaults on
- * (Ext.opt), the up/down arrows default off (Ext.optOff("tb_updown")).
- */
+/** Toolbar visibility and sizing preferences. */
 final class ToolbarOptions {
     static final String FILE = "keyboard_toolbar";
-    static final String EDIT = "tb_edit", PHRASES = "tb_msg", CLIPBOARD = "tb_clip", SKETCH = "tb_sketch",
-            CLIP_CHIP = "tb_clipchip", MIC = "tb_mic", ARROWS = "tb_arrows", UP_DOWN = "tb_updown",
+    static final String PHRASES = "tb_msg", CLIPBOARD = "tb_clip", SKETCH = "tb_sketch",
+            CLIP_CHIP = "tb_clipchip", MIC = "tb_mic", UNDO = "tb_undo",
             SETTINGS = "tb_settings", SCALE10 = "tb_scale10", GAP = "tb_gap";
 
     private ToolbarOptions() {}
@@ -21,7 +18,7 @@ final class ToolbarOptions {
 
     /** Ext.opt(k): on unless turned off. */
     static boolean on(Context context, String key) {
-        return prefs(context).getBoolean(key, !UP_DOWN.equals(key));
+        return prefs(context).getBoolean(key, true);
     }
 
     static void set(Context context, String key, boolean value) {

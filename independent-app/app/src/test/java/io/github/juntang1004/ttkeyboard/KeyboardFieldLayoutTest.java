@@ -165,8 +165,8 @@ public class KeyboardFieldLayoutTest {
         show(EditorPolicy.Page.KOREAN);
         assertNull(find(panel, "한국어 · 두벌식, 입력기 선택"));
         assertNull(find(panel, "입력기 선택"));
-        assertNotNull(find(panel, "커서 왼쪽"));
-        assertNotNull(find(panel, "커서 오른쪽"));
+        assertNull(find(panel, "커서 왼쪽"));
+        assertNull(find(panel, "커서 오른쪽"));
         assertNotNull(find(panel, "키보드 설정"));
         panel.setPrivateField(false);
         panel.setSuggestion("되게");
@@ -181,7 +181,7 @@ public class KeyboardFieldLayoutTest {
         }
     }
 
-    @Test public void toolbarUsesOriginalToolOrderAndSwitchesTheMiddleChipOnTap() {
+    @Test public void toolbarUsesUpdatedToolOrderAndSwitchesTheMiddleChipOnTap() {
         panel.setPrivateField(false);
         show(EditorPolicy.Page.KOREAN);
         ViewGroup bar = (ViewGroup) panel.getChildAt(0);
@@ -191,8 +191,8 @@ public class KeyboardFieldLayoutTest {
             if (child.getVisibility() != View.VISIBLE) continue;
             commands.add(child.getTag() == null ? "chips" : (String) child.getTag());
         }
-        assertEquals(Arrays.asList("@tool:edit", "@tool:phrases", "@clipboard", "@tool:sketch", "chips",
-                "@voice", "@left", "@right", "@settings"), commands);
+        assertEquals(Arrays.asList("@tool:phrases", "@clipboard", "@tool:sketch", "chips",
+                "@voice", "@undo", "@settings"), commands);
         panel.setClipboardChip(new ImageClipboardController.Chip("붙여넣기", null, true));
         measure(360, 740);
         View copy = bar.findViewWithTag("@pasteclip"), fix = bar.findViewWithTag("@accept");
@@ -665,29 +665,6 @@ public class KeyboardFieldLayoutTest {
         panel.layout(0, 0, panel.getMeasuredWidth(), panel.getMeasuredHeight());
     }
 
-    @Test public void heldCursorArrowsStopImmediatelyOnFieldChange() {
-        ShadowLooper clock = Shadows.shadowOf(Looper.getMainLooper());
-        panel.setFieldPolicy(EditorPolicy.Page.KOREAN, false);
-        show(EditorPolicy.Page.KOREAN);
-        String[] spoken = {"커서 왼쪽", "커서 오른쪽"};
-        String[] commands = {"@left", "@right"};
-        for (int i = 0; i < spoken.length; i++) {
-            requests.clear();
-            View arrow = find(panel, spoken[i]);
-            assertNotNull(arrow);
-            long down = SystemClock.uptimeMillis();
-            touch(arrow, MotionEvent.ACTION_DOWN, down);
-            assertEquals(Collections.singletonList(commands[i]), requests);
-            clock.idleFor(445L, TimeUnit.MILLISECONDS);
-            assertEquals(Collections.nCopies(3, commands[i]), requests);
-            panel.cancelKeyRepeats();
-            clock.idleFor(450, TimeUnit.MILLISECONDS);
-            touch(arrow, MotionEvent.ACTION_UP, down);
-            clock.idleFor(180, TimeUnit.MILLISECONDS);
-            assertEquals(Collections.nCopies(3, commands[i]), requests);
-        }
-    }
-
     private void show(EditorPolicy.Page page) {
         secondSymbols = false;
         panel.show(page, false, false, "완료", secondSymbols);
@@ -695,6 +672,48 @@ public class KeyboardFieldLayoutTest {
         content.measure(View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(740, View.MeasureSpec.EXACTLY));
         content.layout(0, 0, content.getMeasuredWidth(), content.getMeasuredHeight());
+    }
+
+    @Test public void undoToolbarButtonFollowsItsSetting() {
+        panel.setPrivateField(false);
+        show(EditorPolicy.Page.KOREAN);
+        View undo = panel.findViewWithTag("@undo");
+        assertEquals(View.VISIBLE, undo.getVisibility());
+        assertTrue(undo.performClick());
+        assertEquals(Collections.singletonList("@undo"), requests);
+        ToolbarOptions.set(activity.get(), ToolbarOptions.UNDO, false);
+        show(EditorPolicy.Page.KOREAN);
+        assertEquals(View.GONE, panel.findViewWithTag("@undo").getVisibility());
+    }
+
+    @Test @Config(qualifiers = "ko-rKR-w673dp-h840dp-port-mdpi")
+    public void unfoldedKeyboardSeparatesTheRowsAndBothSpacebarsWork() {
+        panel.setPrivateField(false);
+        KeyboardOptions.setNumberRow(activity.get(), true);
+        for (EditorPolicy.Page page : new EditorPolicy.Page[]{EditorPolicy.Page.KOREAN,
+                EditorPolicy.Page.ENGLISH, EditorPolicy.Page.SYMBOLS}) {
+            showAt(page, 673, 840);
+            for (int rowIndex = 1; rowIndex <= 5; rowIndex++) {
+                View row = panel.getChildAt(rowIndex);
+                assertNull(panel.cellAt(673 / 2f, row.getTop() + row.getHeight() / 2f));
+            }
+            ViewGroup bottom = (ViewGroup) panel.getChildAt(5);
+            int spaces = 0;
+            for (int i = 0; i < bottom.getChildCount(); i++) {
+                View key = bottom.getChildAt(i);
+                if (!"@space".equals(key.getTag())) continue;
+                spaces++;
+                Rect bounds = new Rect();
+                key.getDrawingRect(bounds);
+                panel.offsetDescendantRectToMyCoords(key, bounds);
+                long time = SystemClock.uptimeMillis();
+                sendMotion(panel, time, MotionEvent.ACTION_DOWN, bounds.exactCenterX(), bounds.exactCenterY());
+                sendMotion(panel, time, MotionEvent.ACTION_UP, bounds.exactCenterX(), bounds.exactCenterY());
+            }
+            assertEquals(2, spaces);
+            assertEquals(Collections.nCopies(2, "@space"), requests);
+            requests.clear();
+        }
     }
 
     private void press(String description) {

@@ -63,6 +63,8 @@ final class ImageClipboardController {
     private String lastOrdinaryPackage;
     private boolean selectionToolbar;
     private Chip lastOrdinaryChip;
+    private Chip selectionTextChip;
+    private long selectionEntryClipTime;
     private long imageSelectionEntryTime, imageSelectionClipTime;
     private volatile long editorGeneration;
     private long privateEntryTime, lastPrivateTime;
@@ -127,7 +129,12 @@ final class ImageClipboardController {
 
     void setEditor(EditorInfo info) {
         boolean sameApp = info != null && info.packageName != null && info.packageName.equals(lastOrdinaryPackage);
-        selectionToolbar = sameApp && hasNoTextSelection(info);
+        boolean nextSelection = sameApp && hasNoTextSelection(info);
+        if (!nextSelection || !selectionToolbar) {
+            selectionTextChip = null;
+            selectionEntryClipTime = primaryTime > 0 ? primaryTime : descriptionTime();
+        }
+        selectionToolbar = nextSelection;
         if (info != null) {
             boolean ordinary = editorSupportsTools(info);
             boolean idle = isNonEditingWindow(info);
@@ -142,7 +149,7 @@ final class ImageClipboardController {
         }
         ImageClipboardSettings.setEditorBlocked(svc, !allowedEditor);
         invalidateSketch();
-        if (allowedEditor && info != null && SAMSUNG_NOTES.equals(info.packageName)) readPrimaryClip();
+        if (allowedEditor && (selectionToolbar || info != null && SAMSUNG_NOTES.equals(info.packageName))) readPrimaryClip();
         else refreshClipChip();
     }
 
@@ -157,7 +164,8 @@ final class ImageClipboardController {
             readPrimaryClip();
         } else {
             invalidateSketch();
-            refreshClipChip();
+            if (selectionToolbar) readPrimaryClip();
+            else refreshClipChip();
         }
     }
 
@@ -165,6 +173,7 @@ final class ImageClipboardController {
         H.removeCallbacks(pollScreenshots);
         visible = false;
         selectionToolbar = false;
+        selectionTextChip = null;
         updateEligibility(true);
         setImageSelection(false);
         ImageClipboardSettings.setEditorBlocked(svc, false);
@@ -191,7 +200,10 @@ final class ImageClipboardController {
 
     boolean selectionToolbar() { return selectionToolbar; }
 
-    Chip toolbarChip() { return selectionToolbar ? lastOrdinaryChip : chip(); }
+    Chip toolbarChip() {
+        if (!selectionToolbar) return chip();
+        return selectionTextChip != null ? selectionTextChip : lastOrdinaryChip;
+    }
 
     private long descriptionTime() {
         if (clipMgr == null) return 0;
@@ -283,6 +295,7 @@ final class ImageClipboardController {
     private void readPrimaryClip() {
         if (destroyed || clipMgr == null) return;
         latestClip = null;
+        selectionTextChip = null;
         sensitiveClip = false;
         primaryTime = 0;
         try {
@@ -304,9 +317,12 @@ final class ImageClipboardController {
                 sensitiveClip = d.getExtras() != null && d.getExtras().getBoolean("android.content.extra.IS_SENSITIVE", false);
                 android.content.ClipData.Item first = data.getItemAt(0);
                 boolean allowText = !imageOnlyEditor && (primaryTime == 0 || primaryTime != imageSelectionClipTime);
-                if (allowText && first.getUri() == null && first.getText() != null
+                if (first.getUri() == null && first.getText() != null
                         && ClipItemImages.sources(svc, first, d.hasMimeType("text/html")).isEmpty()) {
-                    latestClip = first.getText().toString();
+                    String text = first.getText().toString();
+                    if (allowText) latestClip = text;
+                    if (selectionToolbar && primaryTime != selectionEntryClipTime && !text.isEmpty())
+                        selectionTextChip = textChip(text, sensitiveClip);
                 }
                 long generation = editorGeneration;
                 MixedClips.observe(svc, data, () -> allowedEditor && editorGeneration == generation, allowText);
@@ -353,14 +369,18 @@ final class ImageClipboardController {
                 });
             }
         } else if (show) {
-            String one = latestClip.replace('\n', ' ').replace('\r', ' ').trim();
-            int end = one.offsetByCodePoints(0, Math.min(5, one.codePointCount(0, one.length())));
-            chip = new Chip(sensitiveClip ? "•••••" : one.isEmpty() ? "␣" : one.substring(0, end), null, false);
+            chip = textChip(latestClip, sensitiveClip);
         } else {
             chip = null;
         }
         if (usable()) lastOrdinaryChip = sensitiveClip ? null : chip;
         changed();
+    }
+
+    private static Chip textChip(String text, boolean sensitive) {
+        String one = text.replace('\n', ' ').replace('\r', ' ').trim();
+        int end = one.offsetByCodePoints(0, Math.min(5, one.codePointCount(0, one.length())));
+        return new Chip(sensitive ? "•••••" : one.isEmpty() ? "␣" : one.substring(0, end), null, false);
     }
 
     /** Current toolbar chip, or null when Ext would hide tbChip. */

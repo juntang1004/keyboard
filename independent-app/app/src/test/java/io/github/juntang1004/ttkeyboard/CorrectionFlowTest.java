@@ -38,6 +38,7 @@ public class CorrectionFlowTest {
     private KeyboardPanel panel;
     private EditText field;
     private int reads;
+    private int contextAction;
     private boolean deliverKeyEvents;
 
     @Before public void setUp() {
@@ -67,6 +68,11 @@ public class CorrectionFlowTest {
         info.initialSelStart = field.getSelectionStart();
         info.initialSelEnd = field.getSelectionEnd();
         service.onCreateInputMethodInterface().startInput(new InputConnectionWrapper(original, false) {
+            @Override public boolean performContextMenuAction(int id) {
+                contextAction = id;
+                return super.performContextMenuAction(id);
+            }
+
             @Override public boolean sendKeyEvent(KeyEvent event) {
                 return deliverKeyEvents ? field.dispatchKeyEvent(event) : super.sendKeyEvent(event);
             }
@@ -214,6 +220,13 @@ public class CorrectionFlowTest {
         assertEquals(3, field.getSelectionEnd());
     }
 
+    @Test public void toolbarUndoUsesTheHostEditorsUndoAction() {
+        field.setText("가나다");
+        open(InputType.TYPE_CLASS_TEXT, 0, 3, 3);
+        assertTrue(panel.findViewWithTag("@undo").performClick());
+        assertEquals(android.R.id.undo, contextAction);
+    }
+
     @Test @Config(sdk = 35)
     public void floatingToolbarRequestKeepsTheExactSelectedCharacters() {
         field.setText("가나다라");
@@ -275,13 +288,21 @@ public class CorrectionFlowTest {
             }
         };
         android.widget.PopupWindow[] menu = new android.widget.PopupWindow[1];
-        menu[0] = SelectionActions.show(panel, connection, () -> menu[0].dismiss());
+        menu[0] = SelectionActions.show(panel, connection, true, () -> menu[0].dismiss());
         assertTrue(menu[0].isShowing());
         ((ViewGroup) menu[0].getContentView()).getChildAt(1).performClick();
         assertEquals(java.util.List.of(android.R.id.copy), actions);
         assertFalse(menu[0].isShowing());
         assertEquals(1, field.getSelectionStart());
         assertEquals(3, field.getSelectionEnd());
+        menu[0] = SelectionActions.show(panel, connection, false, () -> menu[0].dismiss());
+        assertTrue(menu[0].isShowing());
+        ViewGroup buttons = (ViewGroup) menu[0].getContentView();
+        assertFalse(buttons.getChildAt(0).isEnabled());
+        assertFalse(buttons.getChildAt(1).isEnabled());
+        assertTrue(buttons.getChildAt(2).isEnabled());
+        buttons.getChildAt(2).performClick();
+        assertEquals(java.util.List.of(android.R.id.copy, android.R.id.paste), actions);
     }
 
     @Test public void resumingExistingTextDoesNotGiveCorrectionOwnershipOfThatWord() {

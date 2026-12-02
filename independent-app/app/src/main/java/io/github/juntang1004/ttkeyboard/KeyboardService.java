@@ -229,6 +229,14 @@ public final class KeyboardService extends InputMethodService implements Keyboar
             finishShiftSelection(request);
             return;
         }
+        if ("@undo".equals(key)) {
+            if (toolsAllowed()) {
+                prepareToolbarAction();
+                InputConnection connection = getCurrentInputConnection();
+                if (connection != null) connection.performContextMenuAction(android.R.id.undo);
+            }
+            return;
+        }
         if ("@voice".equals(key)) {
             if (toolsAllowed()) {
                 prepareToolbarAction();
@@ -375,14 +383,15 @@ public final class KeyboardService extends InputMethodService implements Keyboar
             if (request != selectionRequest || connection != getCurrentInputConnection()) return;
             int caret = collapsedCaret(connection);
             if (anchor >= 0 && caret >= 0 && caret != anchor) connection.setSelection(anchor, caret);
-            if (!hasSelectedText(connection)) return;
+            boolean selected = hasSelectedText(connection);
             Runnable fallback = () -> {
                 if (request == selectionRequest && connection == getCurrentInputConnection()
-                        && keyboard.isShown() && keyboard.isAttachedToWindow() && hasSelectedText(connection)) {
-                    selectionActions = SelectionActions.show(keyboard, connection, this::dismissSelectionActions);
+                        && keyboard.isShown() && keyboard.isAttachedToWindow()) {
+                    selectionActions = SelectionActions.show(keyboard, connection, hasSelectedText(connection),
+                            this::dismissSelectionActions);
                 }
             };
-            if (android.os.Build.VERSION.SDK_INT < 34) fallback.run();
+            if (!selected || android.os.Build.VERSION.SDK_INT < 34) fallback.run();
             else SelectionToolbar.show(this, keyboard, connection,
                     () -> request == selectionRequest && connection == getCurrentInputConnection(), fallback);
         }, 45);

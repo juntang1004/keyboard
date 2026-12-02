@@ -6,28 +6,9 @@ import android.view.inputmethod.ExtractedText;
 import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
 
-/**
- * Toolbar and edit-panel cursor commands, ported from DOROK 4.3.1 Ext.arrow(), Ext.ctx(),
- * Ext.sendArrowKey(), Ext.lastIndexOfNl() and Ext.indexOfNl(). The caller has already finished
- * composition (Ext.finishComposing) before handing over the connection.
- */
+/** Moves or extends a selection for keyboard swipe gestures. */
 final class ToolCursor {
-    private boolean selectMode;
-
-    boolean selectMode() { return selectMode; }
-
-    void setSelectMode(boolean on) { selectMode = on; }
-
-    /** Ext.ctx(id). */
-    static void context(InputConnection ic, int id) {
-        if (ic == null) return;
-        ic.performContextMenuAction(id);
-    }
-
-    /** Ext.arrow(code). */
-    void arrow(InputConnection ic, int code) {
-        arrow(ic, code, selectMode);
-    }
+    private ToolCursor() {}
 
     static void arrow(InputConnection ic, int code, boolean selectMode) {
         if (ic == null) return;
@@ -56,12 +37,6 @@ final class ToolCursor {
                     if (!selectMode && et.selectionStart != et.selectionEnd) np = Math.max(et.selectionStart, et.selectionEnd);
                     else if (pos < len) { np = pos + 1; if (np < len && Character.isLowSurrogate(txt.charAt(np)) && Character.isHighSurrogate(txt.charAt(np - 1))) np++; }
                     break;
-                case KeyEvent.KEYCODE_MOVE_HOME: {
-                    int nl = lastIndexOfNl(txt, pos); np = nl + 1; break;
-                }
-                case KeyEvent.KEYCODE_MOVE_END: {
-                    int nl = indexOfNl(txt, pos); np = nl < 0 ? len : nl; break;
-                }
                 default:
                     sendArrowKey(ic, code, selectMode); return;
             }
@@ -71,16 +46,6 @@ final class ToolCursor {
             return;
         }
         sendArrowKey(ic, code, selectMode);
-    }
-
-    static int lastIndexOfNl(CharSequence t, int pos) {
-        for (int i = Math.min(pos, t.length()) - 1; i >= 0; i--) if (t.charAt(i) == '\n') return i;
-        return -1;
-    }
-
-    static int indexOfNl(CharSequence t, int pos) {
-        for (int i = Math.max(0, pos); i < t.length(); i++) if (t.charAt(i) == '\n') return i;
-        return -1;
     }
 
     private static void sendArrowKey(InputConnection ic, int code, boolean selectMode) {

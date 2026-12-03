@@ -22,12 +22,12 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -36,7 +36,7 @@ import java.util.Set;
 
 /**
  * Port of DOROK 4.3.1 SettingsUi.java (user's code): scaffold, row primitives and the pages
- * typo / typo_learned / typo_rules / spell / calib / calib_train / calib_result / calib_detail / clip,
+ * typo / typo_learned / typo_rules / spell / calib / calib_train / calib_result / clip,
  * plus the "툴바 버튼" card of pageLayout as route "toolbar".
  *
  * Adapters only: package, 0.4 colour palette instead of the burgundy theme, app drawables instead of
@@ -105,10 +105,13 @@ public final class SettingsUi {
             trainIdx = saved.getInt("dorok_train", 0);
             calibSel = saved.getString("dorok_sel");
             ruleSort = saved.getInt("rule_sort");
-            personalRuleTab = saved.getBoolean("personal_rule_tab", true);
+            RuleTab previousTab = saved.getBoolean("personal_rule_tab", true) ? RuleTab.PERSONAL : RuleTab.RECOMMENDED;
+            int tab = saved.getInt("automatic_correction_tab", previousTab.ordinal());
+            if (tab >= 0 && tab < RuleTab.values().length) activeRuleTab = RuleTab.values()[tab];
             spellSort = saved.getInt("spell_sort");
             spellOffOnly = saved.getBoolean("spell_off");
             spellCat = saved.getString("spell_category");
+            spellVisibleLimit = saved.getInt("spell_visible_limit", SPELL_BATCH_SIZE);
         }
         Object draft = a.getLastNonConfigurationInstance();
         if (draft instanceof String[]) {
@@ -141,10 +144,11 @@ public final class SettingsUi {
         out.putInt("dorok_train", trainIdx);
         out.putString("dorok_sel", calibSel);
         out.putInt("rule_sort", ruleSort);
-        out.putBoolean("personal_rule_tab", personalRuleTab);
+        out.putInt("automatic_correction_tab", activeRuleTab.ordinal());
         out.putInt("spell_sort", spellSort);
         out.putBoolean("spell_off", spellOffOnly);
         out.putString("spell_category", spellCat);
+        out.putInt("spell_visible_limit", spellVisibleLimit);
     }
 
     String[] retainDraft() {
@@ -179,7 +183,16 @@ public final class SettingsUi {
 
     /** Back: sub page -> previous page, root page -> close this settings screen (the app home is SettingsActivity). */
     boolean back() {
-        if (stack.isEmpty()) { Calib.stopTraining(a); a.finish(); return true; }
+        if (finishCalibEditing != null) {
+            finishCalibEditing.run();
+            return true;
+        }
+        if (stack.isEmpty() || ("calib_train".equals(rootPage) && stack.size() == 1
+                && "calib_result".equals(current()))) {
+            Calib.stopTraining(a);
+            a.finish();
+            return true;
+        }
         stack.remove(stack.size() - 1);
         show(current(), true);
         updateBack();
@@ -196,6 +209,10 @@ public final class SettingsUi {
     }
 
     private void show(String page, boolean animate) {
+        if (finishCalibEditing != null) {
+            finishCalibEditing = null;
+            Calib.clearUndo();
+        }
         // In-place refresh (animate=false): keep scroll position, applied before the first frame is drawn.
         final int keepY = !animate && pageScroll != null && page.equals(current()) ? pageScroll.getScrollY() : 0;
         if (!"calib_train".equals(page)) Calib.stopTraining(a);   // 따라 쓰기 화면을 벗어나면 키보드를 바로 원래대로
@@ -207,7 +224,6 @@ public final class SettingsUi {
             case "calib": v = pageCalib(); break;
             case "calib_train": v = pageCalibTrain(); break;
             case "calib_result": v = pageCalibResult(); break;
-            case "calib_detail": v = pageCalibDetail(); break;
             case "clip": v = pageClip(); break;
             case "toolbar": v = pageToolbar(); break;
             default: v = pageTypo();
@@ -279,13 +295,7 @@ public final class SettingsUi {
         LinearLayout body = col();
         body.setPadding(dp(18), dp(sub_ ? 6 : 28), dp(18), dp(32));
         sv.addView(body);
-        if (sub_) {
-            android.widget.ImageView b = icon(LineIcon.BACK, text, 10);
-            ripple(b, round(Color.TRANSPARENT, 22), 22);
-            b.setContentDescription("뒤로");
-            b.setOnClickListener(v -> back());
-            body.addView(b, mlp(dp(44), dp(44), -8, 0, 0, 4));
-        }
+        if (sub_) addBackLink(body);
         TextView h = tv(title, sub_ ? 26 : 30, text, true);
         if (Build.VERSION.SDK_INT >= 28) h.setAccessibilityHeading(true);
         body.addView(h, mlp(-1, -2, 4, 0, 4, 0));
@@ -319,35 +329,21 @@ public final class SettingsUi {
         c.addView(v, mlp(-1, 1, 16, 0, 16, 0));
     }
 
-    /** DOROK LineIcon types -> this app's line drawables (icon palette adapter). */
-    private static final class LineIcon {
-        static final int BACK = R.drawable.ic_previous, CHEVRON = R.drawable.ic_next, PENCIL = R.drawable.ic_sketch,
-                THEME = R.drawable.ic_theme, KEYBOARD = R.drawable.ic_keyboard, SWAP = R.drawable.ic_switch,
-                CLIPBOARD = R.drawable.ic_clipboard, ROBOT = R.drawable.ic_robot, MESSAGE = R.drawable.ic_suggestion;
+    private void addBackLink(LinearLayout parent) {
+        TextView back = tv("뒤로", 14, ACCENT, true);
+        back.setGravity(Gravity.CENTER);
+        back.setMinWidth(dp(48));
+        ripple(back, round(Color.TRANSPARENT, 8), 8);
+        back.setOnClickListener(v -> back());
+        parent.addView(back, mlp(-2, dp(48), 0, 0, 0, 4));
     }
 
-    private android.widget.ImageView icon(int type, int color, float padDp) {
-        android.widget.ImageView iv = new android.widget.ImageView(a);
-        iv.setImageResource(type);
-        iv.setImageTintList(ColorStateList.valueOf(color));
-        iv.setPadding(dp(padDp), dp(padDp), dp(padDp), dp(padDp));
-        return iv;
-    }
-
-    private View iconBubble(int type) {
-        android.widget.ImageView i = icon(type, ACCENT, 10);
-        i.setBackground(round(soft, 14));
-        i.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        return i;
-    }
-
-    /** Menu row: icon, title, summary, chevron. */
-    private View navRow(LinearLayout c, int iconType, String title, String summary, Runnable go) {
+    private View navRow(LinearLayout c, String title, String summary, Runnable go) {
         LinearLayout r = row();
         int pv = compact ? 7 : 12;
         r.setPadding(dp(12), dp(pv), dp(12), dp(pv));
         ripple(r, round(Color.TRANSPARENT, 18), 18);
-        r.addView(iconBubble(iconType), mlp(dp(compact ? 36 : 42), dp(compact ? 36 : 42), 0, 0, 14, 0));
+        r.setMinimumHeight(dp(48));
         LinearLayout t = col();
         t.addView(tv(title, 16, text, true));
         if (summary != null && !summary.isEmpty()) {
@@ -357,44 +353,19 @@ public final class SettingsUi {
             t.addView(s, mlp(-1, -2, 0, 2, 0, 0));
         }
         r.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
-        android.widget.ImageView ch = icon(LineIcon.CHEVRON, sub, 0);
-        ch.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        r.addView(ch, mlp(dp(20), dp(20), 8, 0, 4, 0));
         r.setOnClickListener(v -> go.run());
         c.addView(r);
         return r;
     }
 
     private Switch toggle(boolean on) {
-        Switch s = new Switch(a);
-        s.setChecked(on);
-        // Own drawables: the platform track is drawn semi-transparent, which made "on" look washed out.
-        android.graphics.drawable.StateListDrawable track = new android.graphics.drawable.StateListDrawable();
-        GradientDrawable on_ = round(ACCENT, 14);
-        on_.setSize(dp(46), dp(28));
-        GradientDrawable off_ = round(contrast ? 0xff666666 : dark ? 0xff4d4857 : 0xffd9d5e0, 14);
-        off_.setSize(dp(46), dp(28));
-        track.addState(new int[]{android.R.attr.state_checked}, on_);
-        track.addState(new int[0], off_);
-        GradientDrawable thumb = new GradientDrawable();
-        thumb.setShape(GradientDrawable.OVAL);
-        thumb.setColor(Color.WHITE);
-        thumb.setStroke(dp(3), Color.TRANSPARENT);
-        thumb.setSize(dp(28), dp(28));
-        s.setTrackDrawable(track);
-        s.setThumbDrawable(thumb);
-        s.setTrackTintList(null);
-        s.setThumbTintList(null);
-        s.setSwitchMinWidth(dp(46));
-        s.setBackground(null);
-        return s;
+        return SettingsActivity.styledSwitch(a, on, ACCENT, card, sub);
     }
-
     interface Bool { void set(boolean b); }
 
     private Switch switchRow(LinearLayout c, String title, String desc, boolean on, Bool onChange) {
         LinearLayout r = row();
-        int pv = compact ? 9 : 14;
+        int pv = compact ? 3 : 7;
         r.setPadding(dp(14), dp(pv), dp(10), dp(pv));
         ripple(r, round(Color.TRANSPARENT, 18), 18);
         LinearLayout t = col();
@@ -408,62 +379,6 @@ public final class SettingsUi {
         r.setOnClickListener(v -> s.toggle());
         c.addView(r);
         return s;
-    }
-
-    interface IntSet { void set(int v); }
-
-    private SeekBar slider(LinearLayout c, String title, int min, int max, int value, String unit, IntSet onChange, Runnable onDone) {
-        LinearLayout box = col();
-        box.setPadding(dp(14), dp(12), dp(14), dp(10));
-        LinearLayout head = row();
-        head.addView(tv(title, 15, text, true), new LinearLayout.LayoutParams(0, -2, 1f));
-        TextView val = tv(value + unit, 15, ACCENT, true);
-        head.addView(val);
-        box.addView(head);
-        SeekBar sb = new SeekBar(a);
-        sb.setContentDescription(title);
-        sb.setMax(max - min);
-        sb.setProgress(value - min);
-        sb.setProgressTintList(ColorStateList.valueOf(ACCENT));
-        // own round thumb: the system one is clipped to the track at 0 / max on some phones
-        GradientDrawable th = new GradientDrawable();
-        th.setShape(GradientDrawable.OVAL);
-        th.setColor(ACCENT);
-        th.setSize(dp(22), dp(22));
-        sb.setThumb(th);
-        sb.setThumbOffset(dp(11));
-        sb.setSplitTrack(false);
-        sb.setProgressBackgroundTintList(ColorStateList.valueOf(contrast ? 0xff666666 : dark ? 0xff3d3848 : 0xffe2dee8));
-        sb.setPadding(dp(14), dp(10), dp(14), dp(6));   // room for the thumb at 0 and max
-        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar s, int p, boolean user) { if (user) { val.setText((p + min) + unit); onChange.set(p + min); } }
-            public void onStartTrackingTouch(SeekBar s) {}
-            public void onStopTrackingTouch(SeekBar s) { if (onDone != null) onDone.run(); }
-        });
-        box.addView(sb, mlp(-1, -2, -12, 4, -12, 0));
-        // the bar reaches into the box padding: don't clip the thumb there
-        box.setClipToPadding(false);
-        box.setClipChildren(false);
-        c.setClipToPadding(false);
-        c.setClipChildren(false);
-        c.addView(box);
-        return sb;
-    }
-
-    interface Fmt { String f(int v); }
-
-    /** Slider whose value is shown through {@code fmt} (e.g. 10 -> "1.0배"). */
-    private SeekBar sliderF(LinearLayout c, String title, int min, int max, int value, Fmt fmt, IntSet onChange) {
-        SeekBar sb = slider(c, title, min, max, value, "", onChange, null);
-        LinearLayout box = (LinearLayout) sb.getParent();
-        TextView val = (TextView) ((LinearLayout) box.getChildAt(0)).getChildAt(1);
-        val.setText(fmt.f(value));
-        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar s, int p, boolean user) { if (user) { val.setText(fmt.f(p + min)); onChange.set(p + min); } }
-            public void onStartTrackingTouch(SeekBar s) {}
-            public void onStopTrackingTouch(SeekBar s) {}
-        });
-        return sb;
     }
 
     private void note(LinearLayout parent, String s) {
@@ -503,13 +418,8 @@ public final class SettingsUi {
     private SharedPreferences tb() { return a.getSharedPreferences(TOOLBAR_FILE, Context.MODE_PRIVATE); }
 
     private View pageToolbar() {
-        LinearLayout b = scaffold("툴바 버튼", null, true);
-        LinearLayout tb = card(b, "툴바 버튼");
-        sliderF(tb, "툴바 크기", 5, 10, tb().getInt("tb_scale10", 10), v -> (v / 10) + "." + (v % 10) + "배",
-                v -> tb().edit().putInt("tb_scale10", v).apply());
-        divider(tb);
-        slider(tb, "툴바 아래 간격", 0, 30, tb().getInt("tb_gap", 0), "dp", v -> tb().edit().putInt("tb_gap", v).apply(), null);
-        divider(tb);
+        LinearLayout b = scaffold(a.getString(R.string.tt_toolbar_options), null, true);
+        LinearLayout tb = card(b, null);
         switchRow(tb, "문구", "저장한 문구 빠르게 넣기", tb().getBoolean("tb_msg", true), on -> tb().edit().putBoolean("tb_msg", on).apply());
         divider(tb);
         switchRow(tb, "클립보드", "복사한 글 기록", tb().getBoolean("tb_clip", true), on -> tb().edit().putBoolean("tb_clip", on).apply());
@@ -531,28 +441,14 @@ public final class SettingsUi {
     // ---- clipboard
     private View pageClip() {
         LinearLayout b = scaffold("클립보드", null, true);
-        LinearLayout c = card(b, null);
-        switchRow(c, "클립보드 기록", "복사한 글·이미지와 새 스크린샷을 최근 30개까지 저장해요",
-                ImageClipboardSettings.enabled(a), on -> {
-                    ImageClipboardSettings.setCombined(a, on);     // prefs.setClipboard + includeNewScreenshots + requestIfNew
-                    AutoScreenshots.refresh(a);
-                    show("clip", false);
-                });
-        if (ImageClipboardSettings.enabled(a)) {
-            if (!AutoScreenshots.hasPhotoAccess(a)) {
-                divider(c);
-                navRow(c, LineIcon.CLIPBOARD, "새 스크린샷을 위한 사진 접근", "권한 설정",
-                        () -> AutoScreenshots.PermissionActivity.request(a));
-            } else if (AutoScreenshots.previouslyDisabled(a)) {
-                divider(c);
-                navRow(c, LineIcon.CLIPBOARD, "이전에 제외한 스크린샷", "기록에 포함", () -> {
-                    AutoScreenshots.includeNewScreenshots(a);
-                    AutoScreenshots.refresh(a);
-                    show("clip", false);
-                });
-            }
-            note(b, "사진 전체 접근을 허용하면 새 스크린샷도 함께 보관해요. 갤러리에서 원본을 지워도 보관한 이미지를 붙여넣을 수 있어요.");
+        if (AutoScreenshots.hasPhotoAccess(a) && AutoScreenshots.previouslyDisabled(a)) {
+            navRow(card(b, null), "이전에 제외한 스크린샷", "기록에 포함", () -> {
+                AutoScreenshots.includeNewScreenshots(a);
+                AutoScreenshots.refresh(a);
+                show("clip", false);
+            });
         }
+        note(b, "복사한 글과 이미지를 최근 30개까지 저장해요.");
         note(b, "키보드 위 📋 클립 버튼이나 !#1 키를 길게 누르면 기록이 열려요. 비밀번호처럼 '민감'으로 표시된 복사는 저장하지 않아요.");
         int count = MixedClips.items(a).size();
         TextView clr = ghostBtn("클립보드 기록 모두 지우기" + (count > 0 ? " (" + count + "개)" : ""), Color.parseColor("#E5484D"), () -> {
@@ -573,18 +469,18 @@ public final class SettingsUi {
     private EditText trainEt;
 
     private View pageCalib() {
-        Calib.load(a);
+        Calib.loadHistory(a);
         LinearLayout b = scaffold("터치 범위 자동 학습 · 수동 보정", "쿼티 자판(한글·영어)에서 내 손가락 습관에 맞게 키 인식 범위를 옮겨요", true);
         LinearLayout c = card(b, null);
         switchRow(c, "터치 보정 사용", "학습했거나 직접 맞춘 범위로 키를 인식해요", Calib.isOn(a), on -> TouchLearning.setEnabled(a, on));
         int n = Calib.samples.size(), typos = 0;
         for (Calib.Sample s : Calib.samples) if (!s.ok()) typos++;
         LinearLayout m = card(b, "학습");
-        navRow(m, LineIcon.PENCIL, "따라 쓰기로 학습", "문장 " + Calib.SENTENCES.length + "개 · 3분쯤 걸려요", () -> { trainIdx = 0; open("calib_train"); });
+        navRow(m, "따라 쓰기로 학습", "문장 " + Calib.SENTENCES.length + "개 · 3분쯤 걸려요", () -> { trainIdx = 0; open("calib_train"); });
         divider(m);
-        navRow(m, LineIcon.THEME, "학습 결과 보기", n == 0 ? "아직 기록이 없어요" : "기록된 터치 " + n + "번 · 오타 " + typos + "번", () -> { calibSel = null; open("calib_result"); });
-        divider(m);
-        navRow(m, LineIcon.KEYBOARD, "터치 범위 상세 설정", Calib.params().isEmpty() ? "모든 키가 기본 범위예요" : "키 " + Calib.params().size() + "개를 조정했어요", () -> { calibSel = null; open("calib_detail"); });
+        navRow(m, a.getString(R.string.tt_home_touch_results),
+                n == 0 ? "아직 기록이 없어요" : "기록된 터치 " + n + "번 · 오타 " + typos + "번",
+                () -> { calibSel = null; open("calib_result"); });
         note(b, "따라 쓰기에서 모은 터치로 키마다 실제로 누르는 위치를 계산해서, 그쪽으로 인식 범위를 옮겨요. 여러 번 하면 기록이 쌓여서 더 정확해져요.");
         return (View) b.getParent();
     }
@@ -598,12 +494,12 @@ public final class SettingsUi {
     }
 
     private View pageCalibTrain() {
-        Calib.load(a);
+        Calib.loadHistory(a);
         if (trainIdx >= Calib.SENTENCES.length) trainIdx = 0;
         LinearLayout b = scaffold("따라 쓰기", "아래 문장을 평소 속도로 그대로 쳐 주세요", true);
         if (!imeDefault()) {
             LinearLayout w = card(b, null);
-            navRow(w, LineIcon.SWAP, a.getString(R.string.tt_switch_to_this_keyboard, a.getString(R.string.app_name)),
+            navRow(w, a.getString(R.string.tt_switch_to_this_keyboard, a.getString(R.string.app_name)),
                     "지금 다른 키보드가 선택돼 있어서 기록할 수 없어요", this::pickIme);
         }
         trainProg = tv("", 13, sub, true);
@@ -689,13 +585,13 @@ public final class SettingsUi {
         try { ((InputMethodManager) a.getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(), 0); } catch (Throwable ignored) {}
         if (!stack.isEmpty() && "calib_train".equals(current())) stack.remove(stack.size() - 1);
         calibSel = null;
-        open("calib_result");
+        if ("calib_result".equals(current())) show(current(), true);
+        else open("calib_result");
     }
 
     private static String pct(float v) { return Math.round(Math.abs(v) * 100) + "%"; }
 
     private String keyInfo(String id) {
-        if (id == null) return "자판의 키를 누르면 그 키를 누르려던 터치만 볼 수 있어요.";
         int[] st = Calib.stats().get(id);
         if (st == null) return Calib.nameOf(id) + " 키를 누르려던 기록이 없어요.";
         float[] mean = Calib.meanOf(id);
@@ -715,14 +611,30 @@ public final class SettingsUi {
         int wrong = stats == null ? 0 : stats[1];
         int correct = stats == null ? 0 : stats[0] - wrong;
         int incoming = 0;
+        Set<String> fromKeys = new java.util.HashSet<>(), toKeys = new java.util.HashSet<>();
         for (Calib.Sample sample : Calib.samples) {
-            if (!sample.t.equals(key) && sample.p.equals(key)) incoming++;
+            if (sample.ok()) continue;
+            if (sample.p.equals(key)) {
+                incoming++;
+                fromKeys.add(sample.t);
+            } else if (sample.t.equals(key)) {
+                toKeys.add(sample.p);
+            }
         }
-        String name = Calib.nameOf(key);
-        addTouchLegendRow(card, Calib.MapView.HIT_DOT, "초록: " + name + " 키를 제대로 누른 터치 " + correct + "번", 0);
-        addTouchLegendRow(card, Calib.MapView.MISS_DOT, "빨강: " + name + " 키를 누르려다 다른 키가 눌린 터치 " + wrong + "번", 0);
+        String selected = Calib.nameOf(key) + " 키";
+        addTouchLegendRow(card, Calib.MapView.HIT_DOT, "초록: 제대로 눌린 터치 (" + correct + "번)", 0);
+        addTouchLegendRow(card, Calib.MapView.MISS_DOT,
+                touchErrorText("빨강", touchKeyLabel(fromKeys), selected, incoming), 0);
         addTouchLegendRow(card, Calib.MapView.incomingDot(dark || contrast),
-                "파랑: 다른 키를 누르려다 " + name + " 키로 눌린 터치 " + incoming + "번", 8);
+                touchErrorText("파랑", selected, touchKeyLabel(toKeys), wrong), 8);
+    }
+
+    private static String touchKeyLabel(Set<String> keys) {
+        return keys.size() == 1 ? Calib.nameOf(keys.iterator().next()) + " 키" : "다른 키";
+    }
+
+    private static String touchErrorText(String color, String intended, String pressed, int count) {
+        return color + ": " + intended + "를 누르려다 " + pressed + "가 눌린 터치 (" + count + "번)";
     }
 
     private void addTouchLegendRow(LinearLayout card, int color, String label, int bottom) {
@@ -737,43 +649,36 @@ public final class SettingsUi {
     }
 
     private View pageCalibResult() {
-        Calib.load(a);
-        LinearLayout b = scaffold("학습 결과", null, true);
+        Calib.loadHistory(a);
+        LinearLayout b = scaffold("터치 학습 · 인식범위", null, true);
         int n = Calib.samples.size(), typos = 0;
         for (Calib.Sample s : Calib.samples) if (!s.ok()) typos++;
-        if (n == 0) {
-            note(b, "아직 기록이 없어요. 따라 쓰기를 먼저 해 주세요.");
-            b.addView(primaryBtn("따라 쓰기 시작", () -> { trainIdx = 0; if (!stack.isEmpty()) stack.remove(stack.size() - 1); open("calib_train"); }), mlp(-1, -2, 0, 18, 0, 0));
-            return (View) b.getParent();
-        }
         LinearLayout s = card(b, null);
-        s.addView(tv("기록된 터치 " + n + "번 · 오타 " + typos + "번 (" + Math.round(typos * 100f / n) + "%)", 16, text, true), mlp(-1, -2, 14, 12, 14, 4));
-        s.addView(tv("점은 키를 누르려던 위치에 찍혀요. 점 색은 기록할 때의 범위 기준이에요.", 13, sub, false), mlp(-1, -2, 14, 0, 14, 4));
-        int nT = Calib.countSrc('T'), nN = Calib.countSrc('N'), nF = Calib.countSrc('F'), nOld = Calib.countSrc('?');
-        s.addView(tv("따라 쓰기 " + nT + " · 평소 타자 " + nN + " · 오타 교정 " + nF + (nOld > 0 ? " · 예전 기록 " + nOld : ""), 13, text, false), mlp(-1, -2, 14, 4, 14, 12));
-        if (nOld > 0) {
-            s.addView(tv("예전 기록은 출처를 구분하기 전에 모은 것이라, 오타 교정 때만 쌓인 기록이 섞여 있을 수 있어요.", 12.5f, sub, false), mlp(-1, -2, 14, 0, 14, 4));
-            TextView rm = tv("예전 기록 " + nOld + "개 지우기", 14, RED, true);
-            rm.setPadding(dp(14), dp(8), dp(14), dp(12));
-            rm.setOnClickListener(v -> { Calib.removeSrc(a, '?'); Toast.makeText(a, "예전 기록을 지웠어요", Toast.LENGTH_SHORT).show(); show("calib_result", false); });
-            s.addView(rm);
-        }
-
-        LinearLayout mc = card(b, calibSel == null ? "전체 터치" : Calib.nameOf(calibSel) + " 키를 누르려던 터치");
-        Calib.MapView mv = new Calib.MapView(a, false, text, contrast ? Color.WHITE : dark ? 0xff5a5466 : 0xffcbc6d4, ACCENT, dark || contrast);
+        int errorPercent = n == 0 ? 0 : Math.round(typos * 100f / n);
+        String summary = String.format(java.util.Locale.KOREA, "터치 %,d회 · 기록 당시 오타 %,d회 (%d%%)", n, typos, errorPercent);
+        s.addView(tv(summary, 16, text, true), mlp(-1, -2, 14, 10, 14, 0));
+        compact = true;
+        switchRow(s, "터치 보정 사용", null, Calib.isOn(a), on -> {
+            TouchLearning.setEnabled(a, on);
+            show("calib_result", false);
+        });
+        LinearLayout mc = card(b, calibSel == null ? "전체 터치와 인식 범위" : Calib.nameOf(calibSel) + " 키 터치와 인식 범위");
+        compact = false;
+        Calib.MapView mv = new Calib.MapView(a, text, ACCENT, card, dark || contrast);
         mv.sel = calibSel;
         mv.pick = id -> root.post(() -> { calibSel = (id == null || id.equals(calibSel)) ? null : id; show("calib_result", false); });
         mv.setContentDescription("터치 기록 지도");
         mc.addView(mv, new LinearLayout.LayoutParams(-1, -2));
-        mc.addView(tv(keyInfo(calibSel), 14, text, false), mlp(-1, -2, 12, 8, 12, 10));
-
         if (calibSel != null) {
-            mc.addView(tv("색칠된 곳은 지금 " + Calib.nameOf(calibSel) + " 키로 인식되는 범위예요" + (Calib.isOn(a) ? "." : " (터치 보정이 꺼져 있어서 실제로는 기본 범위로 인식해요)."), 12.5f, sub, false), mlp(-1, -2, 12, 0, 12, 10));
+            addKeyCalibrationActions(mc, mv, calibSel);
+        }
+        if (calibSel != null) {
             addTouchLegend(mc, calibSel);
         } else {
-            addTouchLegendRow(mc, Calib.MapView.HIT_DOT, "초록: 제대로 누른 터치", 0);
-            addTouchLegendRow(mc, Calib.MapView.MISS_DOT, "빨강: 다른 키가 눌린 터치", 10);
+            addTouchLegendRow(mc, Calib.MapView.HIT_DOT, "초록: 제대로 눌린 터치", 0);
+            addTouchLegendRow(mc, Calib.MapView.MISS_DOT, "빨강: 누르려던 키와 다른 키가 눌린 터치", 10);
         }
+        if (calibSel != null) mc.addView(tv(keyInfo(calibSel), 14, text, false), mlp(-1, -2, 12, 4, 12, 10));
 
         // 키별 결과: 오타가 많은 순, "모든 키 보기"로 나머지도
         final Map<String, int[]> st = Calib.stats();
@@ -783,10 +688,8 @@ public final class SettingsUi {
             if (p[1] != q[1]) return q[1] - p[1];
             return q[0] - p[0];
         });
-        int withErr = 0;
-        for (String k : keys) if (st.get(k)[1] > 0) withErr++;
-        int shown = calibShowAll ? keys.size() : Math.min(keys.size(), Math.max(6, Math.min(withErr, 6)));
-        LinearLayout w = card(b, calibShowAll ? "모든 키 (" + keys.size() + "개)" : "오타가 많은 키");
+        int shown = calibShowAll ? keys.size() : Math.min(keys.size(), 6);
+        LinearLayout w = keys.isEmpty() ? null : card(b, calibShowAll ? "모든 키 (" + keys.size() + "개)" : "오타가 많은 키");
         for (int i = 0; i < shown; i++) {
             final String k = keys.get(i);
             int[] v = st.get(k);
@@ -799,7 +702,7 @@ public final class SettingsUi {
             r.setOnClickListener(vv -> { calibSel = k; show("calib_result", false); if (pageScroll != null) pageScroll.post(() -> pageScroll.smoothScrollTo(0, 0)); });
             w.addView(r);
         }
-        if (keys.size() > shown || calibShowAll) {
+        if (w != null && (keys.size() > shown || calibShowAll)) {
             divider(w);
             TextView more = tv(calibShowAll ? "접기" : "모든 키 보기 (" + keys.size() + "개)", 14, ACCENT, true);
             more.setGravity(Gravity.CENTER);
@@ -812,34 +715,200 @@ public final class SettingsUi {
         for (String id : Calib.standard().ids) if (!st.containsKey(id)) none.add(Calib.nameOf(id));
         if (calibShowAll && !none.isEmpty()) note(b, "기록이 없는 키: " + TextUtils.join(", ", none));
 
-        LinearLayout rc = card(b, "추천 범위");
-        addCompare(rc);
-        rc.addView(tv("키마다 최근에 실제로 누른 위치의 평균 쪽으로 인식 범위를 옮겨요. 오래된 기록일수록 덜 반영하고, 기록이 5번보다 적은 키는 그대로 둬요.", 13, sub, false), mlp(-1, -2, 14, 0, 14, 12));
-        addRecommendButtons(b, "calib_result");
-        b.addView(ghostBtn("터치 범위 상세 설정", text, () -> { calibSel = null; open("calib_detail"); }), mlp(-1, -2, 0, 10, 0, 0));
-        b.addView(ghostBtn("따라 쓰기 더 하기", text, () -> { trainIdx = 0; open("calib_train"); }), mlp(-1, -2, 0, 10, 0, 0));
-        b.addView(ghostBtn("기록 모두 지우기", RED, () -> {
-            TouchLearning.invalidatePending(a);
-            Calib.clearSamples(a);
-            Toast.makeText(a, "터치 기록을 지웠어요", Toast.LENGTH_SHORT).show();
+        b.addView(ghostBtn("모든 키 기본값으로", RED, () -> {
+            Calib.resetParams(a);
             show("calib_result", false);
         }), mlp(-1, -2, 0, 10, 0, 0));
+        if (n > 0) {
+            LinearLayout rc = card(b, "추천 범위");
+            addCompare(rc);
+            rc.addView(tv("키마다 최근 타점에 더 비중을 두고, 기록이 5번보다 적은 키는 그대로 둬요.", 13, sub, false), mlp(-1, -2, 14, 0, 14, 12));
+            addRecommendButtons(b);
+            b.addView(ghostBtn("따라 쓰기 더 하기", text, () -> { trainIdx = 0; open("calib_train"); }), mlp(-1, -2, 0, 10, 0, 0));
+            b.addView(ghostBtn("기록 모두 지우기", RED, () -> {
+                TouchLearning.invalidatePending(a);
+                Calib.clearSamples(a);
+                Toast.makeText(a, "터치 기록을 지웠어요", Toast.LENGTH_SHORT).show();
+                show("calib_result", false);
+            }), mlp(-1, -2, 0, 10, 0, 0));
+            addCalibrationHistoryDetails(b);
+        } else {
+            b.addView(primaryBtn("따라 쓰기 시작", () -> {
+                trainIdx = 0;
+                if (!stack.isEmpty()) stack.remove(stack.size() - 1);
+                open("calib_train");
+            }), mlp(-1, -2, 0, 18, 0, 0));
+        }
         return (View) b.getParent();
     }
 
-    private boolean calibEditing, calibShowAll;
-    private int calibTool;
+    private boolean calibShowAll;
+    private Runnable finishCalibEditing;
+
+    private void addCalibrationHistoryDetails(LinearLayout page) {
+        LinearLayout details = card(page, "기록 정보");
+        int old = Calib.countSrc('?');
+        String sources = "따라 쓰기 " + Calib.countSrc('T') + " · 평소 타자 " + Calib.countSrc('N')
+                + " · 오타 교정 " + Calib.countSrc('F');
+        note(details, sources + (old > 0 ? " · 예전 기록 " + old : ""));
+        note(details, "최근 10만 건까지 기록해요.");
+        if (old > 0) {
+            note(details, "예전 기록에는 출처를 구분하기 전에 모은 터치가 포함돼요.");
+            details.addView(ghostBtn("예전 기록 " + old + "개 지우기", RED, () -> {
+                Calib.removeSrc(a, '?');
+                show("calib_result", false);
+            }), mlp(-1, -2, 0, 8, 0, 0));
+        }
+    }
+
+    private void addKeyCalibrationActions(LinearLayout card, Calib.MapView map, String key) {
+        LinearLayout controls = col();
+        controls.setVisibility(View.GONE);
+        card.addView(controls, card.indexOfChild(map), mlp(-1, -2, 4, 4, 4, 6));
+        LinearLayout actions = col();
+        card.addView(actions, mlp(-1, -2, 10, 8, 10, 4));
+        String keyName = Calib.nameOf(key) + " 키";
+        actions.addView(primaryBtn(keyName + " 범위 직접 그리기", () -> {
+            Calib.clearUndo();
+            map.startEditing();
+            controls.setVisibility(View.VISIBLE);
+            actions.setVisibility(View.GONE);
+            finishCalibEditing = () -> show("calib_result", false);
+            controls.post(() -> controls.requestRectangleOnScreen(new android.graphics.Rect(
+                    0, 0, controls.getWidth(), controls.getHeight() + Math.min(map.getHeight(), dp(120)))));
+        }));
+        LinearLayout options = row();
+        addSplitAction(options, chipBtn(keyName + " 추천 범위 미리보기", false,
+                () -> showRecommendation(key, false)), 1.55f);
+        addSplitAction(options, chipBtn(keyName + " 기본 값으로", false, () -> {
+            Calib.setParam(a, key, 0, 0, 1);
+            Calib.clearKeyPaint(a, key);
+            show("calib_result", false);
+        }), 1f);
+        actions.addView(options, mlp(-1, -2, 0, 6, 0, 0));
+
+        LinearLayout tools = calibrationControlRow(controls);
+        TextView draw = chipBtn("그리기", true, () -> {});
+        TextView erase = chipBtn("지우개", false, () -> {});
+        draw.setOnClickListener(v -> selectBrushTool(map, false, draw, erase));
+        erase.setOnClickListener(v -> selectBrushTool(map, true, draw, erase));
+        tools.addView(draw, weightedControl());
+        tools.addView(erase, weightedControl());
+        TextView undo = chipBtn("되돌리기", false, () -> {});
+        undo.setOnClickListener(v -> {
+            Calib.undo(a);
+            map.refresh();
+            updateCalibUndo(undo);
+        });
+        tools.addView(undo, weightedControl());
+        updateCalibUndo(undo);
+        map.onEdited = () -> updateCalibUndo(undo);
+        tools.addView(chipBtn("완료", true, () -> {
+            if (finishCalibEditing != null) finishCalibEditing.run();
+        }), weightedControl());
+
+        LinearLayout sizes = calibrationControlRow(controls);
+        String[] labels = {"가늘게", "보통", "굵게"};
+        float[] widths = {8, 14, 22};
+        for (int i = 0; i < widths.length; i++) {
+            final float width = widths[i];
+            sizes.addView(chipBtn(labels[i], i == 1, () -> {
+                map.brushDp = width;
+                for (int j = 0; j < widths.length; j++)
+                    styleCalibChip((TextView) sizes.getChildAt(j), widths[j] == width);
+            }), weightedControl());
+        }
+        TextView points = chipBtn("점 숨기기", false, () -> {});
+        points.setOnClickListener(v -> {
+            map.setHideDots(!map.hideDots);
+            points.setText(map.hideDots ? "점 보기" : "점 숨기기");
+        });
+        sizes.addView(points, weightedControl());
+
+        LinearLayout nav = calibrationControlRow(controls);
+        addMapControl(nav, "−", "축소", () -> map.zoomBy(1 / 1.5f));
+        addMapControl(nav, "+", "확대", () -> map.zoomBy(1.5f));
+        addMapControl(nav, "◀", "왼쪽 보기", () -> map.panBy(-.25f, 0));
+        addMapControl(nav, "▲", "위쪽 보기", () -> map.panBy(0, -.25f));
+        addMapControl(nav, "▼", "아래쪽 보기", () -> map.panBy(0, .25f));
+        addMapControl(nav, "▶", "오른쪽 보기", () -> map.panBy(.25f, 0));
+        addMapControl(nav, "전체", "지도 전체 보기", map::fit);
+    }
+
+    private LinearLayout calibrationControlRow(LinearLayout controls) {
+        LinearLayout bar = row();
+        controls.addView(bar, mlp(-1, -2, 0, 3, 0, 0));
+        return bar;
+    }
+
+    private void addSplitAction(LinearLayout row, TextView button, float weight) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, weight);
+        params.setMargins(dp(2), 0, dp(2), 0);
+        button.setMinHeight(dp(44));
+        button.setMaxLines(2);
+        row.addView(button, params);
+    }
+
+    private LinearLayout.LayoutParams weightedControl() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(44), 1);
+        p.setMargins(dp(2), 0, dp(2), 0);
+        return p;
+    }
+
+    private void addMapControl(LinearLayout nav, String glyph, String label, Runnable action) {
+        TextView button = chipBtn(glyph, false, action);
+        button.setContentDescription(label);
+        button.setPadding(0, 0, 0, 0);
+        nav.addView(button, weightedControl());
+    }
+
+    private void selectBrushTool(Calib.MapView map, boolean erasing, TextView draw, TextView erase) {
+        map.tool = erasing ? 1 : 0;
+        styleCalibChip(draw, !erasing);
+        styleCalibChip(erase, erasing);
+    }
+
+    private void updateCalibUndo(TextView undo) {
+        undo.setEnabled(Calib.canUndo());
+        undo.setAlpha(Calib.canUndo() ? 1f : 0.4f);
+    }
 
     /** 기록된 터치를 세 가지 설정으로 다시 인식했을 때 오타 수 */
     private void addCompare(LinearLayout rc) {
         int n = Calib.samples.size();
         boolean on = Calib.isOn(a);
         Map<String, float[]> rec = Calib.recommend();
-        int cur = on ? Calib.errorsWith(Calib.params(), true) : Calib.errorsWith(null, false);
-        int recKeep = Calib.errorsWith(rec, true), recOnly = Calib.errorsWith(rec, false);
-        rc.addView(tv("기록된 터치 " + n + "번을 다시 인식하면", 14, text, true), mlp(-1, -2, 14, 12, 14, 6));
+        rc.addView(tv("터치 " + n + "건을 다시 인식했을 때 예상 오타", 14, text, true), mlp(-1, -2, 14, 12, 14, 6));
+        if (n > 4000) {
+            TextView progress = tv("추천 범위 비교 중…", 13, sub, false);
+            rc.addView(progress, mlp(-1, -2, 14, 4, 14, 8));
+            List<Calib.Sample> history = new ArrayList<>(Calib.samples);
+            Map<String, float[]> current = on ? new HashMap<>(Calib.params()) : null;
+            byte[] paint = Calib.painted == 0 ? null : Calib.paint.clone();
+            java.util.concurrent.CompletableFuture.runAsync(() -> {
+                int cur = Calib.errorsWith(history, current, on ? paint : null);
+                int keep = Calib.errorsWith(history, rec, paint);
+                int clean = paint == null ? keep : Calib.errorsWith(history, rec, null);
+                a.runOnUiThread(() -> {
+                    if (!rc.isAttachedToWindow()) return;
+                    int position = rc.indexOfChild(progress);
+                    rc.removeView(progress);
+                    LinearLayout rows = col();
+                    rc.addView(rows, position);
+                    comparisonRows(rows, on, cur, keep, clean, paint != null);
+                });
+            });
+        } else {
+            int cur = on ? Calib.errorsWith(Calib.params(), true) : Calib.errorsWith(null, false);
+            int keep = Calib.errorsWith(rec, true);
+            int clean = Calib.painted == 0 ? keep : Calib.errorsWith(rec, false);
+            comparisonRows(rc, on, cur, keep, clean, Calib.painted != 0);
+        }
+    }
+
+    private void comparisonRows(LinearLayout rc, boolean on, int cur, int recKeep, int recOnly, boolean painted) {
         String[][] rows = {
-                {"지금 설정" + (on ? "" : " (보정 꺼짐)"), String.valueOf(cur)},
+                {on ? "현재 인식 범위" : "기본 인식 범위", String.valueOf(cur)},
                 {"추천 범위 + 그린 범위 유지", String.valueOf(recKeep)},
                 {"그린 범위 지우고 추천 범위만", String.valueOf(recOnly)}};
         int best = Math.min(cur, Math.min(recKeep, recOnly));
@@ -848,156 +917,85 @@ public final class SettingsUi {
             line.setPadding(dp(14), dp(4), dp(14), dp(4));
             boolean top = Integer.parseInt(r[1]) == best;
             line.addView(tv(r[0], 14, text, top), new LinearLayout.LayoutParams(0, -2, 1f));
-            line.addView(tv("오타 " + r[1] + "번", 14, top ? ACCENT : text, true));
+            line.addView(tv(r[1] + "건", 14, top ? ACCENT : text, true));
             rc.addView(line);
         }
-        if (Calib.painted == 0) rc.addView(tv("지금은 직접 그린 범위가 없어서 아래 두 줄이 같아요.", 12.5f, sub, false), mlp(-1, -2, 14, 4, 14, 0));
+        if (!painted) rc.addView(tv("지금은 직접 그린 범위가 없어서 아래 두 줄이 같아요.", 12.5f, sub, false), mlp(-1, -2, 14, 4, 14, 0));
         rc.addView(new View(a), new LinearLayout.LayoutParams(1, dp(8)));
     }
 
-    /** 추천 범위 적용: 모든 키 / 그린 범위 지우고 / 고른 키만 */
-    private void addRecommendButtons(LinearLayout b, final String page) {
+    /** 추천 범위 적용: 모든 키 / 그린 범위 지우고 */
+    private void addRecommendButtons(LinearLayout b) {
         if (Calib.samples.isEmpty()) return;
-        b.addView(primaryBtn("모든 키에 추천 범위 적용", () -> {
-            Calib.applyRecommended(a);
-            Toast.makeText(a, "모든 키에 추천 범위를 적용하고 터치 보정을 켰어요" + (Calib.painted > 0 ? " (그린 범위는 유지)" : ""), Toast.LENGTH_SHORT).show();
-            show(page, false);
-        }), mlp(-1, -2, 0, 16, 0, 0));
+        b.addView(primaryBtn("모든 키에 추천 범위 적용", () -> showRecommendation(null, false)),
+                mlp(-1, -2, 0, 16, 0, 0));
         if (Calib.painted > 0)
-            b.addView(ghostBtn("그린 범위 지우고 모든 키에 추천 범위 적용", text, () -> {
-                Calib.applyRecommendedClean(a);
-                Toast.makeText(a, "그린 범위를 지우고 추천 범위를 적용했어요", Toast.LENGTH_SHORT).show();
-                show(page, false);
-            }), mlp(-1, -2, 0, 10, 0, 0));
-        if (calibSel != null) {
-            final String id = calibSel;
-            b.addView(ghostBtn(Calib.nameOf(id) + " 키만 추천 범위 적용", text, () -> {
-                if (Calib.applyRecommendedKey(a, id)) Toast.makeText(a, Calib.nameOf(id) + " 키에 추천 범위를 적용했어요", Toast.LENGTH_SHORT).show();
-                else Toast.makeText(a, Calib.nameOf(id) + " 키는 기록이 5번보다 적어서 추천할 수 없어요", Toast.LENGTH_SHORT).show();
-                show(page, false);
-            }), mlp(-1, -2, 0, 10, 0, 0));
-        }
+            b.addView(ghostBtn("그린 범위 지우고 모든 키에 추천 범위 적용", text,
+                    () -> showRecommendation(null, true)), mlp(-1, -2, 0, 10, 0, 0));
     }
-    private float calibBrush = 14;
+
+    private void showRecommendation(String key, boolean clearPaint) {
+        Calib.Recommendation recommendation = Calib.previewRecommendation(a, key, clearPaint);
+        if (recommendation == null) {
+            Toast.makeText(a, "이 키는 터치 기록이 5번 이상 필요해요.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        LinearLayout body = col();
+        body.setPadding(dp(16), dp(12), dp(16), dp(8));
+        if (clearPaint) body.addView(tv("적용하면 직접 그린 범위도 지워져요.", 13, sub, false),
+                mlp(-1, -2, 0, 0, 0, 8));
+        LinearLayout tabs = row();
+        TextView before = chipBtn("적용 전", true, () -> {});
+        TextView after = chipBtn("적용 후", false, () -> {});
+        tabs.addView(before, weightedControl());
+        tabs.addView(after, weightedControl());
+        body.addView(tabs, mlp(-1, -2, 0, 0, 0, 8));
+        Calib.MapView preview = new Calib.MapView(a, text, ACCENT, card, dark || contrast);
+        preview.focusPreviewKey(key);
+        preview.setContentDescription("추천 범위 미리보기");
+        preview.showPreview(recommendation.before, recommendation.beforePaint);
+        body.addView(preview, new LinearLayout.LayoutParams(-1, -2));
+        before.setOnClickListener(v -> {
+            styleCalibChip(before, true);
+            styleCalibChip(after, false);
+            preview.showPreview(recommendation.before, recommendation.beforePaint);
+        });
+        after.setOnClickListener(v -> {
+            styleCalibChip(before, false);
+            styleCalibChip(after, true);
+            preview.showPreview(recommendation.after, recommendation.afterPaint);
+        });
+        android.widget.ScrollView scroll = new android.widget.ScrollView(a);
+        scroll.addView(body);
+        String title = key == null ? "모든 키 추천 범위" : Calib.nameOf(key) + " 키 추천 범위";
+        new android.app.AlertDialog.Builder(a).setTitle(title).setView(scroll)
+                .setNegativeButton("취소", null)
+                .setPositiveButton("적용", (dialog, which) -> {
+                    Calib.applyRecommendation(a, recommendation);
+                    show("calib_result", false);
+                }).show();
+    }
 
     private TextView chipBtn(String label, boolean on, Runnable go) {
         TextView t = tv(label, 14, on ? ON_ACCENT : text, true);
         t.setGravity(Gravity.CENTER);
         t.setPadding(dp(12), dp(9), dp(12), dp(9));
-        ripple(t, round(on ? ACCENT : chip, 12), 12);
-        t.setSelected(on);
+        styleCalibChip(t, on);
         t.setOnClickListener(v -> go.run());
         return t;
     }
 
-    private View pageCalibDetail() {
-        Calib.load(a);
-        if (calibSel == null) calibEditing = false;
-        LinearLayout b = scaffold("터치 범위 상세 설정", calibSel == null ? "색칠된 곳이 그 키로 인식되는 범위예요. 키를 눌러 고른 뒤 옮기거나 크기를 바꾸거나 직접 그려요"
-                : "색칠된 곳이 " + Calib.nameOf(calibSel) + " 키로 인식되는 범위예요", true);
-        LinearLayout c = card(b, null);
-        switchRow(c, "터치 보정 사용", "꺼 두면 아래 범위는 저장만 되고 쓰이지 않아요", Calib.isOn(a), on -> TouchLearning.setEnabled(a, on));
-        LinearLayout mc = card(b, calibSel == null ? "인식 범위" : Calib.nameOf(calibSel) + " 키 인식 범위");
-        final Calib.MapView mv = new Calib.MapView(a, true, text, line, ACCENT, dark || contrast);
-        mv.sel = calibSel;
-        mv.editing = calibEditing;
-        mv.tool = calibTool;
-        mv.brushDp = calibBrush;
-        mv.setContentDescription("키 인식 범위 지도");
-        mv.pick = id -> root.post(() -> { calibSel = (id == null || id.equals(calibSel)) ? null : id; calibEditing = false; Calib.MapView.resetView(); show("calib_detail", false); });
-
-        final TextView[] undoBtn = new TextView[1];
-        if (calibEditing) {                                       // 편집 도구: 지도 바로 위에 떠 있게
-            LinearLayout tools = row();
-            tools.setPadding(dp(6), dp(6), dp(6), dp(6));
-            tools.addView(chipBtn("그리기", calibTool == 0, () -> { calibTool = 0; show("calib_detail", false); }), mlp(-2, -2, 0, 0, 6, 0));
-            tools.addView(chipBtn("지우개", calibTool == 1, () -> { calibTool = 1; show("calib_detail", false); }), mlp(-2, -2, 0, 0, 6, 0));
-            undoBtn[0] = chipBtn("되돌리기", false, () -> { Calib.undo(a); mv.refresh(); if (undoBtn[0] != null) undoBtn[0].setAlpha(Calib.canUndo() ? 1f : 0.4f); });
-            undoBtn[0].setAlpha(Calib.canUndo() ? 1f : 0.4f);
-            tools.addView(undoBtn[0], mlp(-2, -2, 0, 0, 6, 0));
-            tools.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1f));
-            TextView done = chipBtn("완료", true, () -> { calibEditing = false; Calib.clearUndo(); Calib.MapView.resetView(); show("calib_detail", false); });
-            tools.addView(done);
-            mc.addView(tools);
-            LinearLayout sz = row();
-            sz.setPadding(dp(6), 0, dp(6), dp(6));
-            sz.addView(tv("붓 크기", 13, sub, true), mlp(-2, -2, 6, 0, 10, 0));
-            float[] sizes = {8, 14, 22};
-            String[] names = {"가늘게", "보통", "굵게"};
-            for (int i = 0; i < 3; i++) {
-                final float bs = sizes[i];
-                sz.addView(chipBtn(names[i], Math.abs(calibBrush - bs) < 0.1f, () -> { calibBrush = bs; show("calib_detail", false); }), mlp(-2, -2, 0, 0, 6, 0));
-            }
-            sz.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1f));
-            final TextView dots = chipBtn(Calib.MapView.hideDots ? "점 보기" : "점 숨기기", false, () -> {});
-            dots.setOnClickListener(v -> { mv.setHideDots(!Calib.MapView.hideDots); dots.setText(Calib.MapView.hideDots ? "점 보기" : "점 숨기기"); });
-            sz.addView(dots);
-            mc.addView(sz);
-        }
-        if (calibSel != null) {                                   // 확대·축소·이동
-            LinearLayout nav = row();
-            nav.setPadding(dp(6), 0, dp(6), dp(6));
-            TextView zo = chipBtn("−", false, () -> mv.zoomBy(1 / 1.5f));
-            zo.setContentDescription("축소");
-            nav.addView(zo, mlp(dp(44), -2, 0, 0, 4, 0));
-            TextView zi = chipBtn("+", false, () -> mv.zoomBy(1.5f));
-            zi.setContentDescription("확대");
-            nav.addView(zi, mlp(dp(44), -2, 0, 0, 10, 0));
-            nav.addView(chipBtn("◀", false, () -> mv.panBy(-0.25f, 0)), mlp(dp(40), -2, 0, 0, 4, 0));
-            nav.addView(chipBtn("▲", false, () -> mv.panBy(0, -0.25f)), mlp(dp(40), -2, 0, 0, 4, 0));
-            nav.addView(chipBtn("▼", false, () -> mv.panBy(0, 0.25f)), mlp(dp(40), -2, 0, 0, 4, 0));
-            nav.addView(chipBtn("▶", false, () -> mv.panBy(0.25f, 0)), mlp(dp(40), -2, 0, 0, 4, 0));
-            nav.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1f));
-            nav.addView(chipBtn("전체", false, mv::fit));
-            mc.addView(nav);
-        }
-        mv.onEdited = () -> { if (undoBtn[0] != null) undoBtn[0].setAlpha(Calib.canUndo() ? 1f : 0.4f); };
-        mc.addView(mv, new LinearLayout.LayoutParams(-1, -2));
-
-        if (calibSel == null) {
-            mc.addView(tv("작은 점은 옮겨진 범위의 중심이에요.", 12.5f, sub, false), mlp(-1, -2, 12, 6, 12, 8));
-            note(b, "위 자판에서 키를 하나 눌러 주세요.");
-        } else {
-            final String id = calibSel;
-            String nm = Calib.nameOf(id);
-            addTouchLegend(mc, id);
-            if (calibEditing) {
-                note(b, calibTool == 0 ? "색칠된 범위 밖을 손가락으로 칠하면 그만큼 " + nm + " 키 범위가 넓어져요. 빨간 점이 색칠 안으로 들어오게 그려 보세요. 다른 키의 가운데 부분은 칠해지지 않아요."
-                        : "색칠된 곳을 문지르면 " + nm + " 키 범위에서 빠지고, 가장 가까운 다른 키가 그 자리를 가져가요.");
-            } else {
-                b.addView(primaryBtn("직접 그리기", () -> { calibEditing = true; Calib.clearUndo(); show("calib_detail", false); }), mlp(-1, -2, 0, 14, 0, 0));
-            }
-            float[] q = Calib.param(id);
-            LinearLayout k = card(b, nm + " 키 이동 · 크기");
-            sliderF(k, "좌우 이동", -40, 40, Math.round(q[0] * 100), v -> v == 0 ? "가운데" : (v < 0 ? "왼쪽 " : "오른쪽 ") + Math.abs(v) + "%",
-                    v -> { float[] p = Calib.param(id); Calib.setParam(a, id, v / 100f, p[1], p[2]); mv.refresh(); });
-            divider(k);
-            sliderF(k, "상하 이동", -40, 40, Math.round(q[1] * 100), v -> v == 0 ? "가운데" : (v < 0 ? "위 " : "아래 ") + Math.abs(v) + "%",
-                    v -> { float[] p = Calib.param(id); Calib.setParam(a, id, p[0], v / 100f, p[2]); mv.refresh(); });
-            divider(k);
-            sliderF(k, "범위 크기", 70, 140, Math.round(q[2] * 100), v -> v + "%",
-                    v -> { float[] p = Calib.param(id); Calib.setParam(a, id, p[0], p[1], v / 100f); mv.refresh(); });
-            k.addView(tv("이동은 키 크기 기준이에요. 직접 그린 범위는 이동·크기보다 먼저 적용돼요.", 13, sub, false), mlp(-1, -2, 14, 0, 14, 10));
-            b.addView(ghostBtn(nm + " 키 기본값으로 (그린 범위 포함)", text, () -> {
-                Calib.setParam(a, id, 0, 0, 1); Calib.clearKeyPaint(a, id); calibEditing = false; show("calib_detail", false);
-            }), mlp(-1, -2, 0, 16, 0, 0));
-        }
-        b.addView(ghostBtn("모든 키 기본값으로", RED, () -> {
-            Calib.resetParams(a);
-            calibEditing = false;
-            Toast.makeText(a, "모든 키를 기본 범위로 되돌렸어요 (그린 범위 포함)", Toast.LENGTH_SHORT).show();
-            show("calib_detail", false);
-        }), mlp(-1, -2, 0, 10, 0, 0));
-        if (!Calib.samples.isEmpty()) { LinearLayout rc = card(b, "추천 범위 비교"); addCompare(rc); }
-        addRecommendButtons(b, "calib_detail");
-        if (Calib.painted > 0) note(b, "\"모든 키에 추천 범위 적용\"은 직접 그린 범위를 남겨 둬요. 그린 범위가 맞지 않으면 \"그린 범위 지우고\"를 고르세요.");
-        return (View) b.getParent();
+    private void styleCalibChip(TextView view, boolean selected) {
+        view.setTextColor(selected ? ON_ACCENT : text);
+        ripple(view, round(selected ? ACCENT : chip, 12), 12);
+        view.setSelected(selected);
     }
 
     // ================================================================== 오타 제안 · 자동 교정
     private String ruleQuery = "";
     private String recommendationQuery = "";
-    private boolean personalRuleTab = true;
+    private enum RuleTab { PERSONAL, RECOMMENDED, BUILT_IN }
+    private RuleTab activeRuleTab = RuleTab.PERSONAL;
     private RecommendedCorrections.Group expandedRecommendation;
     private String draftFrom = "", draftTo = "";
 
@@ -1032,39 +1030,43 @@ public final class SettingsUi {
         b.addView(tv("쿼티 한글에서 띄어쓰기 대신 누른 ㅊ·ㅍ·ㅠ·ㅜ를 찾아요. 옆 키를 누른 오타는 지우고 다시 칠 때 모아서 자동 교정에 등록할 수 있어요", 12.5f, sub, false), mlp(-1, -2, 4, 3, 4, 0));
         LinearLayout c = card(b, null);
         ((LinearLayout.LayoutParams) c.getLayoutParams()).topMargin = dp(12);
-        switchRow(c, "오타 제안", "고칠 말을 툴바에 보여줘요", TypingOptions.suggestions(a), v -> TypingOptions.setSuggestions(a, v));
+        switchRow(c, a.getString(R.string.tt_home_suggestions), "고칠 말을 툴바에 보여줘요",
+                TypingOptions.suggestions(a), v -> TypingOptions.setSuggestions(a, v));
         divider(c);
-        switchRow(c, "ㅊ·ㅍ·ㅠ·ㅜ 오타 자동 교정", "띄어쓰기 대신 누른 것으로 판단하면 자동으로 고쳐요", TypingOptions.autoCorrect(a), v -> TypingOptions.setAutoCorrect(a, v));
-        divider(c);
-        switchRow(c, "자동 학습", "지우고 다시 친 오타를 모아요", LearnedTypos.enabled(a), v -> LearnedTypos.setEnabled(a, v));
-        LinearLayout m = card(b, "내 오타");
+        switchRow(c, a.getString(R.string.tt_learn_retyped_typos), null, LearnedTypos.enabled(a),
+                v -> LearnedTypos.setEnabled(a, v));
         int learnedN = LearnedTypos.pending(a).size(), rulesN = TypingOptions.ruleCount(a);
-        navRow(m, LineIcon.PENCIL, "자동 학습한 오타", learnedN == 0 ? "아직 없어요" : learnedN + "개 · 눌러서 등록", () -> { learnQuery = ""; open("typo_learned"); });
-        divider(m);
-        navRow(m, LineIcon.SWAP, "자동 교정", rulesN == 0 ? "오타 → 바꿀 말 등록" : rulesN + "개", () -> {
+        c.addView(SettingsActivity.learnedListButton(a, ACCENT, soft, learnedN, () -> {
+            learnQuery = "";
+            open("typo_learned");
+        }), mlp(-1, -2, 26, 0, 14, 8));
+        divider(c);
+        navRow(c, "자동 교정 목록", rulesN == 0 ? "오타 → 바꿀 말 등록" : rulesN + "개", () -> {
             ruleQuery = "";
             recommendationQuery = "";
             expandedRecommendation = null;
-            personalRuleTab = true;
+            activeRuleTab = RuleTab.PERSONAL;
             open("typo_rules");
         });
         LinearLayout sc = card(b, "맞춤법");
-        switchRow(sc, "맞춤법 제안", "틀린 맞춤법을 툴바에 제안해요", SpellBook.active(a), v -> SpellBook.setActive(a, v));
+        switchRow(sc, a.getString(R.string.tt_home_spelling_suggestions), a.getString(R.string.tt_spelling_suggestions_summary),
+                SpellBook.active(a), v -> SpellBook.setActive(a, v));
         divider(sc);
-        switchRow(sc, "맞춤법 자동 교정", "끄면 툴바에서 후보를 직접 골라요", SpellBook.automatic(a), v -> SpellBook.setAutomatic(a, v));
+        switchRow(sc, a.getString(R.string.tt_home_auto_spelling), a.getString(R.string.tt_auto_spelling_summary),
+                SpellBook.automatic(a), v -> SpellBook.setAutomatic(a, v));
         divider(sc);
         SpellBook.Summary sum = SpellBook.summary(a);
         int spellOff = sum.disabled;
-        navRow(sc, LineIcon.SWAP, "맞춤법 목록", sum.total + "개" + (spellOff > 0 ? " · 꺼짐 " + spellOff + "개" : ""), () -> { spellQuery = ""; spellOffOnly = false; spellCat = null; open("spell"); });
+        navRow(sc, "맞춤법 목록", sum.total + "개" + (spellOff > 0 ? " · 꺼짐 " + spellOff + "개" : ""), () -> { spellQuery = ""; spellOffOnly = false; spellCat = null; open("spell"); });
         compact = false;
         note(b, "비밀번호·이메일·주소 입력칸에서는 제안도 학습도 하지 않아요. 배운 내용은 이 폰 안에만 저장돼요 (이 앱은 인터넷 권한이 없어요).");
         note(b, "ㅠㅠ, ㅜㅜ 처럼 같은 키를 겹쳐 친 것은 건드리지 않아요.");
-        note(b, "오타 제안과 맞춤법 제안이 같이 생기면 오타 제안을 먼저 보여줘요.");
+        note(b, "오타 자동 교정 제안과 맞춤법 제안이 같이 생기면 오타부터 보여줘요.");
         note(b, "자동 교정 직후 지우기를 누르면 원래 입력으로 돌아가요.");
         return (View) b.getParent();
     }
 
-    // ================================================================== 자동 학습한 오타
+    // ================================================================== 자동 수집된 오타 목록
     private String learnQuery = "";
 
     /** DOROK Typo.matchRule(word)[2]: 이 오타를 이미 고치는 등록 규칙 (TypingOptions 규칙 기준) */
@@ -1088,6 +1090,10 @@ public final class SettingsUi {
      * 자동 교정 등록: 자음·모음만 / 한 글자 오타는 막고, 이미 이 오타를 고치는 규칙이 있으면 (보ㅓ 가 있는데 해보ㅓ) 물어본다.
      */
     private void tryAddRule(final String typo, final String right, final Runnable done) {
+        if (LearnedTypos.alreadyCovered(a, typo, right)) {
+            Toast.makeText(a, "이미 등록된 교정이나 기본 규칙에서 다루는 오타예요.", Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (TypingOptions.jamoOnly(typo)) { Toast.makeText(a, "자음·모음만으로 된 오타는 등록할 수 없어요 (그 글자를 칠 때마다 바뀌어 버려요)", Toast.LENGTH_LONG).show(); return; }
         if (typo.length() < 2) { Toast.makeText(a, "한 글자 오타는 등록할 수 없어요 (앞뒤 문맥 없이는 오타인지 알 수 없고, 그 글자로 시작하는 말이 모두 바뀌어요)", Toast.LENGTH_LONG).show(); return; }
         final Runnable add = () -> {
@@ -1106,70 +1112,35 @@ public final class SettingsUi {
 
     /** Typo.learned ("오타\t바꿀 말" -> 횟수) from LearnedTypos */
     private View pageTypoLearned() {
-        LinearLayout b = scaffold("자동 학습한 오타", null, true);
+        LinearLayout b = scaffold(a.getString(R.string.tt_home_learned_typos), null, true);
         LinearLayout lc = card(b, null);
         final EditText q = field("검색");
         q.setText(learnQuery);
         final LinearLayout list = col();
-        LinearLayout search = row();
-        search.addView(q, new LinearLayout.LayoutParams(0, -2, 1));
-        search.addView(learnedMenuButton("학습 목록 관리", () -> new android.app.AlertDialog.Builder(a)
-                .setItems(new String[]{"무시한 오타 보기", "한 번만 고친 오타 지우기", "모든 목록 지우기"}, (d, item) -> {
-                    if (item == 0) { ignoredOpen = true; show("typo_learned", false); }
-                    else clearLearned(list, item == 1);
-                }).show()));
-        lc.addView(search, mlp(-1, -2, 8, 8, 2, 6));
+        lc.addView(q, mlp(-1, -2, 12, 10, 12, 8));
+        int danger = dark || contrast ? 0xffffa6a6 : 0xffa62f37;
+        learnedAction(lc, "한 번만 고친 오타 지우기", danger, () -> clearLearned(list, true));
+        learnedAction(lc, "모든 목록 지우기", danger, () -> clearLearned(list, false));
         lc.addView(list);
         onText(q, () -> { learnQuery = q.getText().toString().trim(); fillLearned(list); });
         fillLearned(list);
-        if (ignoredOpen) {
-            final LinearLayout ig = col();
-            final TextView[] tog = new TextView[1];
-            tog[0] = ghostBtn("무시한 오타", ACCENT, () -> {
-                ignoredOpen = !ignoredOpen;
-                fillIgnored(ig, tog[0]);
-            });
-            b.addView(tog[0], mlp(-1, -2, 0, 12, 0, 0));
-            b.addView(ig);
-            fillIgnored(ig, tog[0]);
-        }
         return (View) b.getParent();
     }
 
-    private TextView learnedMenuButton(String description, Runnable run) {
-        TextView menu = tv("⋮", 18, sub, true);
-        menu.setContentDescription(description);
-        menu.setGravity(Gravity.CENTER);
-        menu.setMinimumWidth(dp(48));
-        menu.setMinimumHeight(dp(48));
-        ripple(menu, round(Color.TRANSPARENT, 10), 10);
-        menu.setOnClickListener(v -> run.run());
-        return menu;
+    private TextView learnedAction(LinearLayout card, String label, int color, Runnable action) {
+        TextView button = ghostBtn(label, color, action);
+        button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        button.setMinHeight(dp(44));
+        button.setPaddingRelative(dp(14), dp(8), dp(14), dp(8));
+        card.addView(button, mlp(-1, -2, 12, 0, 12, 6));
+        return button;
     }
 
-    private boolean ignoredOpen;
     private boolean showSingleLearned;
 
-    private void fillIgnored(final LinearLayout box, final TextView tog) {
-        box.removeAllViews();
-        List<String> ks = LearnedTypos.ignored(a);
-        tog.setText((ignoredOpen ? "무시한 오타 접기" : "무시한 오타 보기") + " (" + ks.size() + "개)");
-        if (!ignoredOpen) return;
-        LinearLayout c = card(box, "무시한 오타");
-        if (ks.isEmpty()) c.addView(tv("무시한 오타가 없어요.", 14, sub, false), mlp(-1, -2, 14, 10, 14, 12));
-        for (final String k : ks) {
-            int t = k.indexOf('\t');
-            String title = t < 0 ? k : k.substring(0, t) + "  →  " + k.substring(t + 1);
-            c.addView(toggleRow(title, "앞으로 모으지 않음", "무시 목록에서 빼기", ACCENT, () -> {
-                LearnedTypos.unignore(a, k);
-                fillIgnored(box, tog);
-            }));
-        }
-    }
-
     private void clearLearned(LinearLayout list, boolean singlesOnly) {
-        String scope = singlesOnly ? "한 번만 고친 오타" : "자동 학습한 오타";
-        confirmClear(scope + "를 모두 지울까요? 등록한 자동 교정 규칙과 무시 목록은 유지됩니다.", () -> {
+        String scope = singlesOnly ? "한 번만 고친 오타" : "자동 수집된 오타";
+        confirmClear(scope + "를 모두 지울까요? 등록한 자동 교정 규칙은 유지됩니다.", () -> {
             if (singlesOnly) {
                 List<LearnedTypos.Candidate> ones = new ArrayList<>();
                 for (LearnedTypos.Candidate c : LearnedTypos.list(a, LearnedTypos.Order.COUNT)) if (c.count == 1) ones.add(c);
@@ -1228,14 +1199,17 @@ public final class SettingsUi {
             else registerLearned(list, first);
         });
         item.addView(register);
-        item.addView(learnedMenuButton(pair + " 관리", () -> new android.app.AlertDialog.Builder(a)
-                .setItems(new String[]{"삭제", "앞으로 무시"}, (d, which) -> {
-                    for (LearnedTypos.Candidate c : group) {
-                        if (which == 0) LearnedTypos.delete(a, c.from, c.to);
-                        else LearnedTypos.ignorePair(a, c.from, c.to);
-                    }
-                    fillLearned(list);
-                }).show()));
+        TextView delete = tv("삭제", 13, RED, true);
+        delete.setContentDescription(pair + " 삭제");
+        delete.setMinWidth(dp(48));
+        delete.setMinHeight(dp(48));
+        delete.setGravity(Gravity.CENTER);
+        ripple(delete, round(Color.TRANSPARENT, 12), 12);
+        delete.setOnClickListener(v -> {
+            LearnedTypos.deleteCandidates(a, group);
+            fillLearned(list);
+        });
+        item.addView(delete);
         list.addView(item);
     }
 
@@ -1251,6 +1225,11 @@ public final class SettingsUi {
     }
 
     private void registerLearned(LinearLayout list, LearnedTypos.Candidate c) {
+        if (LearnedTypos.alreadyCovered(a, c.from, c.to)) {
+            LearnedTypos.delete(a, c.from, c.to);
+            fillLearned(list);
+            return;
+        }
         tryAddRule(c.from, c.to, () -> {
             LearnedTypos.delete(a, c.from, c.to);
             fillLearned(list);
@@ -1263,15 +1242,15 @@ public final class SettingsUi {
 
     private String spellCat;      // null = 전체
 
+    private static final String LOANWORDS = "외래어";
+    private static final int SPELL_BATCH_SIZE = 200;
+    private int spellVisibleLimit = SPELL_BATCH_SIZE;
+
     private View pageSpell() {
         // 검색, 정렬, 목록 관리는 고정하고 맞춤법 항목만 스크롤한다.
         LinearLayout pg = col();
         pg.setPadding(dp(18), dp(6), dp(18), dp(12));
-        android.widget.ImageView back = icon(LineIcon.BACK, text, 10);
-        ripple(back, round(Color.TRANSPARENT, 22), 22);
-        back.setContentDescription("뒤로");
-        back.setOnClickListener(v -> back());
-        pg.addView(back, mlp(dp(44), dp(44), -8, 0, 0, 4));
+        addBackLink(pg);
         pg.addView(tv("맞춤법 목록", 26, text, true), mlp(-1, -2, 4, 0, 4, 0));
         a.setTitle("맞춤법 목록");
         LinearLayout lc = card(pg, null);
@@ -1281,21 +1260,26 @@ public final class SettingsUi {
         android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(a);
         hs.setHorizontalScrollBarEnabled(false);
         LinearLayout chips = row();
-        chips.addView(chipBtn("전체", !spellOffOnly && spellCat == null, () -> { spellOffOnly = false; spellCat = null; show("spell", false); }), mlp(-2, -2, 0, 0, 8, 0));
-        chips.addView(chipBtn("꺼진 것만", spellOffOnly, () -> { spellOffOnly = true; spellCat = null; show("spell", false); }), mlp(-2, -2, 0, 0, 8, 0));
+        chips.addView(chipBtn("전체", !spellOffOnly && spellCat == null, () -> filterSpell(null, false)), mlp(-2, -2, 0, 0, 8, 0));
+        chips.addView(chipBtn("꺼진 것만", spellOffOnly, () -> filterSpell(null, true)), mlp(-2, -2, 0, 0, 8, 0));
         List<SpellBook.Item> items = SpellBook.items(a);
         List<String> cats = new ArrayList<>();
+        if (items.stream().anyMatch(it -> LOANWORDS.equals(it.category))) cats.add(LOANWORDS);
         for (SpellBook.Item it : items) if (!cats.contains(it.category)) cats.add(it.category);
         for (final String c : cats)
-            chips.addView(chipBtn(c, !spellOffOnly && c.equals(spellCat), () -> { spellOffOnly = false; spellCat = c; show("spell", false); }), mlp(-2, -2, 0, 0, 8, 0));
+            chips.addView(chipBtn(c, !spellOffOnly && c.equals(spellCat), () -> filterSpell(c, false)), mlp(-2, -2, 0, 0, 8, 0));
         hs.addView(chips);
         lc.addView(hs, mlp(-1, -2, 8, 2, 8, 8));
-        spellCount = sortBar(pg, spellSort, v -> { spellSort = v; show("spell", false); });
+        spellCount = sortBar(pg, spellSort, v -> {
+            spellSort = v;
+            filterSpell(spellCat, spellOffOnly);
+        });
         LinearLayout actions = row();
         TextView clear = ghostBtn("맞춤법 기록 지우기", RED, () -> confirmClear("맞춤법 제안 횟수와 날짜 기록을 모두 지울까요? 목록과 켜고 끈 설정은 그대로 남아요.",
                 () -> { SpellBook.clearStats(a); show("spell", false); }));
         actions.addView(clear, new LinearLayout.LayoutParams(0, -2, 1f));
-        int offN = SpellBook.summary(a).disabled;
+        List<SpellRow> spellRows = spellRows(items);
+        int offN = (int) spellRows.stream().filter(it -> !it.enabled).count();
         if (offN > 0) {
             TextView all = ghostBtn("모두 켜기 (" + offN + "개)", ACCENT, () -> {
                 SpellBook.enableAll(a);
@@ -1318,59 +1302,176 @@ public final class SettingsUi {
         LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, 0, 1f);
         sl.setMargins(0, dp(4), 0, 0);
         pg.addView(sv, sl);
-        onText(q, () -> { spellQuery = q.getText().toString().trim(); fillSpell(list); });
-        fillSpell(list);
+        onText(q, () -> {
+            spellQuery = TypingOptions.normalize(q.getText().toString());
+            spellVisibleLimit = SPELL_BATCH_SIZE;
+            sv.scrollTo(0, 0);
+            fillSpell(list, spellRows);
+        });
+        fillSpell(list, spellRows);
         root.setTag(sv);
         pageScroll = sv;
         return pg;
     }
 
-    private static boolean anyContains(List<String> values, String part) {
-        for (String v : values) if (v.contains(part)) return true;
+    private void filterSpell(String category, boolean offOnly) {
+        spellCat = category;
+        spellOffOnly = offOnly;
+        spellVisibleLimit = SPELL_BATCH_SIZE;
+        pageScroll.scrollTo(0, 0);
+        show("spell", false);
+    }
+
+    private static boolean spellSearchMatches(String value, String query, List<Character> composingKeys) {
+        if (value.contains(query)) return true;
+        if (composingKeys.isEmpty()) return false;
+        // An unfinished final syllable can borrow the onset of the next syllable (유틉 → 유트부).
+        String prefix = query.substring(0, query.length() - 1);
+        for (int i = value.indexOf(prefix); i >= 0 && i + prefix.length() < value.length();
+             i = value.indexOf(prefix, i + 1)) {
+            int syllable = i + prefix.length();
+            List<Character> keys = FixLearn.keys(value.substring(syllable, Math.min(value.length(), syllable + 2)));
+            if (keys.size() >= composingKeys.size() && keys.subList(0, composingKeys.size()).equals(composingKeys))
+                return true;
+        }
         return false;
     }
 
-    private void fillSpell(final LinearLayout list) {
-        list.removeAllViews();
-        List<SpellBook.Item> items = SpellBook.items(a);
-        List<SpellBook.Item> ks = new ArrayList<>();
-        final Map<String, CorrectionListStats.Usage> use = new HashMap<>();
-        for (SpellBook.Item it : items) {
-            if (spellOffOnly && SpellBook.enabled(a, it.id)) continue;
-            if (spellCat != null && !spellCat.equals(it.category)) continue;
-            boolean hit = spellQuery.isEmpty() || it.display.contains(spellQuery) || anyContains(it.wrongs, spellQuery) || anyContains(it.rights, spellQuery);
-            if (hit) {
-                ks.add(it);
-                SpellBook.Stats u = SpellBook.stats(a, it.id);
-                use.put(it.id, new CorrectionListStats.Usage(u.last30, u.accepted, u.lastAcceptedMillis));
+    private static List<Character> spellComposingKeys(String query) {
+        if (query.isEmpty()) return Collections.emptyList();
+        char last = query.charAt(query.length() - 1);
+        if ((last >= 'ㄱ' && last <= 'ㅣ') || (last >= '가' && last <= '힣' && (last - '가') % 28 != 0))
+            return FixLearn.keys(String.valueOf(last));
+        return Collections.emptyList();
+    }
+
+    private boolean anySpellMatches(List<String> values, List<Character> composingKeys) {
+        for (String v : values) if (spellSearchMatches(v, spellQuery, composingKeys)) return true;
+        return false;
+    }
+
+    private static final class SpellRow {
+        final List<String> ids = new ArrayList<>();
+        final List<String> wrongs = new ArrayList<>(), rights = new ArrayList<>();
+        final String display, category;
+        final boolean enabled, autoDisabled, partlyEnabled;
+        final CorrectionListStats.Usage usage;
+
+        SpellRow(Context context, List<SpellBook.Item> items) {
+            SpellBook.Item first = items.get(0);
+            category = first.category;
+            int enabledCount = 0, last30 = 0, total = 0;
+            boolean anyAutoDisabled = false;
+            long last = 0;
+            for (SpellBook.Item item : items) {
+                ids.add(item.id);
+                wrongs.addAll(item.wrongs);
+                rights.addAll(item.rights);
+                SpellBook.Stats stats = SpellBook.stats(context, item.id);
+                if (stats.enabled) enabledCount++;
+                anyAutoDisabled |= stats.autoDisabled;
+                last30 += stats.last30;
+                total += stats.accepted;
+                last = Math.max(last, stats.lastAcceptedMillis);
             }
+            enabled = enabledCount == items.size();
+            partlyEnabled = enabledCount > 0 && !enabled;
+            autoDisabled = anyAutoDisabled;
+            usage = new CorrectionListStats.Usage(last30, total, last);
+            display = LOANWORDS.equals(category) ? String.join(", ", wrongs) + " → " + first.right : first.display;
+        }
+    }
+
+    private List<SpellRow> spellRows(List<SpellBook.Item> items) {
+        Map<String, List<SpellBook.Item>> groups = new LinkedHashMap<>();
+        for (SpellBook.Item item : items) {
+            // Group display and switches by target while keeping the catalog IDs and their history.
+            String key = LOANWORDS.equals(item.category) ? LOANWORDS + ":" + item.right : item.id;
+            groups.computeIfAbsent(key, unused -> new ArrayList<>()).add(item);
+        }
+        List<SpellRow> rows = new ArrayList<>(groups.size());
+        for (List<SpellBook.Item> group : groups.values()) rows.add(new SpellRow(a, group));
+        return rows;
+    }
+
+    private void fillSpell(final LinearLayout list, List<SpellRow> items) {
+        list.removeAllViews();
+        List<SpellRow> ks = new ArrayList<>();
+        List<Character> composingKeys = spellComposingKeys(spellQuery);
+        int total = 0;
+        for (SpellRow it : items) {
+            if (spellOffOnly && it.enabled) continue;
+            if (spellCat != null && !spellCat.equals(it.category)) continue;
+            total++;
+            boolean hit = it.display.contains(spellQuery) || anySpellMatches(it.wrongs, composingKeys)
+                    || anySpellMatches(it.rights, composingKeys);
+            if (hit) ks.add(it);
         }
         final int today = CorrectionListStats.day(System.currentTimeMillis());
-        java.util.Collections.sort(ks, (x, y) -> CorrectionListStats.sortCmp(spellSort, today, use.get(x.id), use.get(y.id), x.display, y.display));
+        ks.sort((x, y) -> CorrectionListStats.sortCmp(spellSort, today, x.usage, y.usage, x.display, y.display));
         if (spellCount != null) {
-            int total = 0;
-            for (SpellBook.Item it : items) if ((!spellOffOnly || !SpellBook.enabled(a, it.id)) && (spellCat == null || spellCat.equals(it.category))) total++;
             spellCount.setText("총 " + total + "개 등록" + (ks.size() != total ? " · 찾은 것 " + ks.size() + "개" : ""));
         }
         if (ks.isEmpty()) list.addView(tv(items.isEmpty() ? "목록을 불러오지 못했어요." : spellOffOnly && spellQuery.isEmpty() ? "꺼진 항목이 없어요." : "'" + spellQuery + "' 에 맞는 항목이 없어요.", 14, sub, false), mlp(-1, -2, 14, 10, 14, 12));
-        for (int i = 0; i < ks.size() && i < 200; i++) {
-            final SpellBook.Item it = ks.get(i);
-            final boolean en = SpellBook.enabled(a, it.id);
-            String st = en ? "켜짐" : SpellBook.autoDisabled(a, it.id) ? "되돌려서 꺼짐" : "꺼짐";
-            String desc = st + " · " + use.get(it.id).line(today) + (it.wrongs.size() > 1 ? " · 형태 " + it.wrongs.size() + "개" : "");
-            list.addView(toggleRow(it.display, desc, en ? "끄기" : "켜기", en ? RED : ACCENT, () -> {
-                SpellBook.setEnabled(a, it.id, !en);
+        appendSpellRows(list, ks, 0, today);
+    }
+
+    private void appendSpellRows(LinearLayout list, List<SpellRow> matches, int start, int today) {
+        int end = Math.min(matches.size(), spellVisibleLimit);
+        for (int i = start; i < end; i++) {
+            SpellRow it = matches.get(i);
+            String st = it.enabled ? "켜짐" : it.partlyEnabled ? "일부 꺼짐" : it.autoDisabled ? "되돌려서 꺼짐" : "꺼짐";
+            boolean loanword = LOANWORDS.equals(it.category);
+            String desc = st + " · " + it.usage.line(today)
+                    + (it.wrongs.size() > (loanword ? 2 : 1) ? " · 형태 " + it.wrongs.size() + "개" : "");
+            View label = loanword ? loanwordLabel(it) : tv(it.display, 15, text, true);
+            list.addView(toggleRow(label, it.display, desc, it.enabled ? "끄기" : "켜기", it.enabled ? RED : ACCENT, () -> {
+                SpellBook.setEnabled(a, it.ids, !it.enabled);
                 show("spell", false);
             }));
         }
-        if (ks.size() > 200) list.addView(tv("외 " + (ks.size() - 200) + "개 · 검색으로 찾아 주세요.", 13, sub, false), mlp(-1, -2, 14, 8, 14, 10));
+        if (end < matches.size()) {
+            int next = Math.min(SPELL_BATCH_SIZE, matches.size() - end);
+            TextView more = ghostBtn("다음 " + next + "개 보기", ACCENT, () -> {
+                list.removeViewAt(list.getChildCount() - 1);
+                spellVisibleLimit = end + next;
+                appendSpellRows(list, matches, end, today);
+            });
+            list.addView(more, mlp(-1, -2, 12, 6, 12, 10));
+        }
+    }
+
+    private View loanwordLabel(SpellRow item) {
+        boolean many = item.wrongs.size() > 2;
+        String right = item.rights.get(0);
+        List<Character> composingKeys = spellComposingKeys(spellQuery);
+        String representative = item.wrongs.stream().filter(wrong -> wrong.contains(spellQuery))
+                .findFirst().orElseGet(() -> item.wrongs.stream()
+                        .filter(wrong -> spellSearchMatches(wrong, spellQuery, composingKeys))
+                        .findFirst().orElse(item.wrongs.get(0)));
+        String title = many ? representative + " → " + right : item.display;
+        TextView inline = tv(title, 15, text, true);
+        inline.setMaxLines(1);
+        inline.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        inline.setAutoSizeTextTypeUniformWithConfiguration(12, 15, 1, TypedValue.COMPLEX_UNIT_SP);
+        if (many) {
+            inline.setContentDescription(title + " · 형태 " + item.wrongs.size() + "개 보기");
+            inline.setOnClickListener(v -> new android.app.AlertDialog.Builder(a).setTitle(right)
+                    .setItems(item.wrongs.toArray(new String[0]), null)
+                    .setNegativeButton("닫기", null).show());
+        }
+        return inline;
     }
 
     private View toggleRow(String title, String desc, String btn, int color, Runnable go) {
+        return toggleRow(tv(title, 15, text, true), title, desc, btn, color, go);
+    }
+
+    private View toggleRow(View label, String title, String desc, String btn, int color, Runnable go) {
         LinearLayout r = row();
         r.setPadding(dp(14), dp(8), dp(8), dp(8));
         LinearLayout t = col();
-        t.addView(tv(title, 15, text, true));
+        t.addView(label);
         if (desc != null) t.addView(tv(desc, 12.5f, sub, false), mlp(-1, -2, 0, 2, 0, 0));
         r.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView d = tv(btn, 13, color, true);
@@ -1424,23 +1525,35 @@ public final class SettingsUi {
     }
 
     private View pageTypoRules() {
-        LinearLayout b = scaffold("자동 교정", null, true);
+        LinearLayout b = scaffold(a.getString(R.string.tt_home_auto_correction), null, true);
         LinearLayout tabs = row();
         tabs.setGravity(Gravity.BOTTOM);
-        tabs.addView(ruleTab("나의 목록", true), mlp(-2, -2, 0, 0, 4, 0));
-        tabs.addView(ruleTab("추천 목록", false));
+        tabs.addView(ruleTab("나의 목록", RuleTab.PERSONAL), mlp(-2, -2, 0, 0, 4, 0));
+        tabs.addView(ruleTab("추천 목록", RuleTab.RECOMMENDED), mlp(-2, -2, 0, 0, 4, 0));
+        tabs.addView(ruleTab("규칙", RuleTab.BUILT_IN));
         b.addView(tabs, mlp(-1, -2, 0, 16, 0, 0));
 
         LinearLayout sheet = col();
         sheet.setPadding(dp(6), dp(6), dp(6), dp(6));
-        sheet.setBackground(folderShape(card, personalRuleTab ? 0 : 14, 18, 18));
+        boolean personal = activeRuleTab == RuleTab.PERSONAL;
+        sheet.setBackground(folderShape(card, personal ? 0 : 14, 18, 18));
         b.addView(sheet, new LinearLayout.LayoutParams(-1, -2));
+
+        if (activeRuleTab == RuleTab.BUILT_IN) {
+            boolean first = true;
+            for (BuiltInCorrectionRule rule : BuiltInCorrectionRule.values()) {
+                if (!first) divider(sheet);
+                addBuiltInRuleRow(sheet, rule);
+                first = false;
+            }
+            return (View) b.getParent();
+        }
 
         final LinearLayout list = col();
         EditText query = field("검색");
-        query.setText(personalRuleTab ? ruleQuery : recommendationQuery);
+        query.setText(personal ? ruleQuery : recommendationQuery);
         sheet.addView(query, mlp(-1, -2, 8, 8, 8, 6));
-        if (personalRuleTab) {
+        if (personal) {
             addPersonalRuleForm(sheet, list);
             ruleCount = sortBar(sheet, ruleSort, v -> { ruleSort = v; show("typo_rules", false); });
             sheet.addView(list);
@@ -1457,8 +1570,30 @@ public final class SettingsUi {
         return (View) b.getParent();
     }
 
-    private View ruleTab(String label, boolean personal) {
-        boolean selected = personalRuleTab == personal;
+    private void addBuiltInRuleRow(LinearLayout sheet, BuiltInCorrectionRule rule) {
+        LinearLayout line = row();
+        line.setPadding(dp(12), dp(8), dp(8), dp(8));
+        LinearLayout name = row();
+        String title = a.getString(rule.title);
+        name.addView(tv(title, 16, text, true), new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView details = tv(a.getString(R.string.tt_rule_description), 13, ACCENT, true);
+        details.setMinHeight(dp(40));
+        details.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        ripple(details, round(Color.TRANSPARENT, 10), 10);
+        details.setOnClickListener(v -> new android.app.AlertDialog.Builder(a)
+                .setTitle(rule.title).setMessage(rule.description)
+                .setPositiveButton(android.R.string.ok, null).show());
+        name.addView(details, mlp(-2, -2, 8, 0, 0, 0));
+        line.addView(name, new LinearLayout.LayoutParams(0, -2, 1f));
+        Switch enabled = toggle(rule.enabled(a));
+        enabled.setContentDescription(title);
+        enabled.setOnCheckedChangeListener((v, on) -> rule.setEnabled(a, on));
+        line.addView(enabled, mlp(-2, -2, 12, 0, 0, 0));
+        sheet.addView(line);
+    }
+
+    private View ruleTab(String label, RuleTab target) {
+        boolean selected = activeRuleTab == target;
         TextView tab = new android.widget.Button(a);
         tab.setText(label);
         tab.setTextColor(selected ? ACCENT : sub);
@@ -1475,7 +1610,7 @@ public final class SettingsUi {
                 folderShape(selected ? card : chip, 14, 14, 0), folderShape(Color.WHITE, 14, 14, 0)));
         tab.setOnClickListener(v -> {
             if (selected) return;
-            personalRuleTab = personal;
+            activeRuleTab = target;
             show("typo_rules", false);
         });
         return tab;

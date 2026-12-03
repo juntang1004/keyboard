@@ -11,7 +11,6 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -27,18 +26,18 @@ public class LearnedTyposTest {
     }
 
     @Test public void learnsNearNeighborPairsAndCountsRepeats() {
-        assertTrue(LearnedTypos.observe(context, "됬", "됐", 10));
-        assertTrue(LearnedTypos.observe(context, "됬", "됐", 20));
-        assertTrue(LearnedTypos.observe(context, "웬지", "왠지", 30));
-        assertTrue(LearnedTypos.observe(context, "고ㅓ", "과", 40));
+        assertTrue(LearnedTypos.observe(context, "가록", "기록", 10));
+        assertTrue(LearnedTypos.observe(context, "가록", "기록", 20));
+        assertTrue(LearnedTypos.observe(context, "계석", "계속", 30));
+        assertTrue(LearnedTypos.observe(context, "자아", "자어", 40));
         List<LearnedTypos.Candidate> byCount = LearnedTypos.list(context, LearnedTypos.Order.COUNT);
         assertEquals(3, byCount.size());
-        assertEquals("됬", byCount.get(0).from);
+        assertEquals("가록", byCount.get(0).from);
         assertEquals(2, byCount.get(0).count);
         assertEquals(10, byCount.get(0).firstSeen);
         assertEquals(20, byCount.get(0).lastSeen);
-        assertEquals("고ㅓ", LearnedTypos.list(context, LearnedTypos.Order.RECENT).get(0).from);
-        assertEquals("고ㅓ", LearnedTypos.list(context, LearnedTypos.Order.ALPHABET).get(0).from);
+        assertEquals("자아", LearnedTypos.list(context, LearnedTypos.Order.RECENT).get(0).from);
+        assertEquals("가록", LearnedTypos.list(context, LearnedTypos.Order.ALPHABET).get(0).from);
     }
 
     @Test public void learnsSeparateChangesAndSkipsRegisteredAndAutomaticParts() {
@@ -60,8 +59,8 @@ public class LearnedTyposTest {
             result.right = pair[1];
             LearnedTypos.recordRetype(context, result);
         }
-        assertEquals(3, LearnedTypos.list(context, LearnedTypos.Order.COUNT).size());
-        LearnedTypos.observe(context, "되요", "돼요");
+        assertEquals(2, LearnedTypos.list(context, LearnedTypos.Order.COUNT).size());
+        assertFalse(LearnedTypos.observe(context, "되요", "돼요"));
         assertEquals(2, LearnedTypos.pending(context).size());
         SpellBook.setActive(context, false);
         result.typo = "되요";
@@ -85,6 +84,69 @@ public class LearnedTyposTest {
         assertTrue(LearnedTypos.pending(context).isEmpty());
     }
 
+    @Test public void retypingStoresTheLocalPairWithoutUnchangedWordsOrDanglingJamo() {
+        FixLearn.Result result = new FixLearn.Result();
+        result.typo = "맞춤버부자동고정";
+        result.right = "맞춤버부자동교정";
+        LearnedTypos.recordRetype(context, result);
+        result.typo = "고정ㅇ";
+        result.right = "교정ㅇ";
+        LearnedTypos.recordRetype(context, result);
+        List<LearnedTypos.Candidate> pairs = LearnedTypos.pending(context);
+        assertEquals(1, pairs.size());
+        assertEquals("고정", pairs.get(0).from);
+        assertEquals("교정", pairs.get(0).to);
+        assertEquals(2, pairs.get(0).count);
+    }
+
+    @Test public void oldLongAndUnfinishedCandidatesMergeWithoutInflatingTheirCounts() throws Exception {
+        org.json.JSONArray old = new org.json.JSONArray();
+        old.put(new org.json.JSONObject().put("f", "고정ㅇ").put("t", "교정ㅇ").put("n", 1).put("a", 10).put("b", 20));
+        old.put(new org.json.JSONObject().put("f", "맞춤버부자동고정").put("t", "맞춤버부자동교정")
+                .put("n", 2).put("a", 15).put("b", 30));
+        LearnedTypos.prefs(context).edit().putString("items", old.toString())
+                .putBoolean("learned_parts_v1", true).commit();
+        List<LearnedTypos.Candidate> pairs = LearnedTypos.pending(context);
+        assertEquals(1, pairs.size());
+        assertEquals("고정", pairs.get(0).from);
+        assertEquals("교정", pairs.get(0).to);
+        assertEquals(2, pairs.get(0).count);
+        assertEquals(10, pairs.get(0).firstSeen);
+        assertEquals(30, pairs.get(0).lastSeen);
+        assertEquals(2, LearnedTypos.pending(context).get(0).count);
+    }
+
+    @Test public void aSpacingCandidateKeepsBothWordsForRegistration() {
+        FixLearn.Result result = new FixLearn.Result();
+        result.typo = "디자이누다시";
+        result.right = "디자인 다시";
+        LearnedTypos.recordRetype(context, result);
+        List<LearnedTypos.Candidate> pairs = LearnedTypos.pending(context);
+        assertEquals(1, pairs.size());
+        assertEquals(result.typo, pairs.get(0).from);
+        assertEquals(result.right, pairs.get(0).to);
+        assertTrue(LearnedTypos.register(context, pairs.get(0).from, pairs.get(0).to).ok());
+        assertEquals(result.right, CorrectionBatch.apply(result.typo, TypingOptions.rules(context)).text);
+        assertEquals("이누다", CorrectionBatch.apply("이누다", TypingOptions.rules(context)).text);
+    }
+
+    @Test public void catalogAndBuiltInDuplicatesCannotBeCollectedOrRegistered() throws Exception {
+        TypingOptions.addRule(context, "계석", "계속");
+        for (String[] pair : new String[][]{
+                {"우ㅏ", "위"}, {"우ㅏ", "워"}, {"고ㅑ", "괘"},
+                {"할수있다", "할 수 있다"}, {"되요", "돼요"},
+                {"규ㅏ", "과"}, {"계석", "계속"}}) {
+            assertFalse(pair[0], LearnedTypos.observe(context, pair[0], pair[1]));
+            assertEquals(pair[0], TypingOptions.Result.COVERED, LearnedTypos.register(context, pair[0], pair[1]));
+        }
+        org.json.JSONArray legacy = new org.json.JSONArray()
+                .put(new org.json.JSONObject().put("f", "우ㅏ").put("t", "위").put("n", 1));
+        LearnedTypos.prefs(context).edit().putString("items", legacy.toString()).commit();
+        assertTrue(LearnedTypos.pending(context).isEmpty());
+        assertEquals(0, LearnedTypos.count(context));
+        assertEquals(1, TypingOptions.ruleCount(context));
+    }
+
     @Test public void rejectsUnsafePairs() {
         assertFalse(LearnedTypos.observe(context, "ㅠㅠ", "ㅜㅜ"));
         assertFalse(LearnedTypos.observe(context, "아ㅠㅠ", "아ㅜㅜ"));
@@ -99,35 +161,32 @@ public class LearnedTyposTest {
     @Test public void toggleOffStopsLearning() {
         assertTrue(LearnedTypos.enabled(context));
         LearnedTypos.setEnabled(context, false);
-        assertFalse(LearnedTypos.observe(context, "됬", "됐"));
+        assertFalse(LearnedTypos.observe(context, "가록", "기록"));
         assertEquals(0, LearnedTypos.count(context));
     }
 
-    @Test public void deleteBulkDeleteAndExclude() {
-        LearnedTypos.observe(context, "됬", "됐");
-        LearnedTypos.observe(context, "웬지", "왠지");
-        LearnedTypos.observe(context, "몇일", "며칠");
-        assertTrue(LearnedTypos.delete(context, "됬", "됐"));
-        assertFalse(LearnedTypos.delete(context, "됬", "됐"));
-        assertEquals(1, LearnedTypos.deleteMany(context, java.util.Collections.singletonList(new String[]{"웬지", "왠지"})));
-        assertTrue(LearnedTypos.exclude(context, "몇일"));
+    @Test public void deleteAndBulkDeleteAllowFutureCollection() {
+        LearnedTypos.observe(context, "가록", "기록");
+        LearnedTypos.observe(context, "계석", "계속");
+        LearnedTypos.observe(context, "자아", "자어");
+        assertTrue(LearnedTypos.delete(context, "가록", "기록"));
+        assertFalse(LearnedTypos.delete(context, "가록", "기록"));
+        assertEquals(1, LearnedTypos.deleteMany(context, java.util.Collections.singletonList(new String[]{"계석", "계속"})));
+        assertTrue(LearnedTypos.delete(context, "자아", "자어"));
         assertEquals(0, LearnedTypos.count(context));
-        assertFalse(LearnedTypos.observe(context, "몇일", "며칠"));
-        assertEquals(Arrays.asList("몇일"), LearnedTypos.excluded(context));
-        assertTrue(LearnedTypos.include(context, "몇일"));
-        assertTrue(LearnedTypos.observe(context, "몇일", "며칠"));
+        assertTrue(LearnedTypos.observe(context, "자아", "자어"));
     }
 
     @Test public void registerAndPromoteUseTypingRules() {
-        LearnedTypos.observe(context, "됬", "됐");
-        assertTrue(LearnedTypos.register(context, "됬", "됐").ok());
-        assertEquals("됐", TypingOptions.rules(context).get("됬"));
+        LearnedTypos.observe(context, "가록", "기록");
+        assertTrue(LearnedTypos.register(context, "가록", "기록").ok());
+        assertEquals("기록", TypingOptions.rules(context).get("가록"));
         assertEquals(0, LearnedTypos.count(context));
-        for (int i = 0; i < 3; i++) LearnedTypos.observe(context, "웬지", "왠지");
-        LearnedTypos.observe(context, "몇일", "며칠");
+        for (int i = 0; i < 3; i++) LearnedTypos.observe(context, "계석", "계속");
+        LearnedTypos.observe(context, "자아", "자어");
         assertEquals(1, LearnedTypos.promote(context, 3));
-        assertEquals("왠지", TypingOptions.rules(context).get("웬지"));
-        assertFalse(TypingOptions.rules(context).containsKey("몇일"));
+        assertEquals("계속", TypingOptions.rules(context).get("계석"));
+        assertFalse(TypingOptions.rules(context).containsKey("자아"));
         assertEquals(1, LearnedTypos.count(context));
     }
 
@@ -142,30 +201,30 @@ public class LearnedTyposTest {
 
     @Test public void trackerLearnsOnlyOwnTypedDeleteRetype() {
         LearnedTypos.Tracker t = new LearnedTypos.Tracker();
-        assertNull(t.onWordEnd(context, "됐"));
-        t.onDelete("됬", true);
-        t.onDelete("되", true);
-        String[] pair = t.onWordEnd(context, "됐");
-        assertArrayEquals(new String[]{"됬", "됐"}, pair);
+        assertNull(t.onWordEnd(context, "자어"));
+        t.onDelete("자아", true);
+        t.onDelete("자", true);
+        String[] pair = t.onWordEnd(context, "자어");
+        assertArrayEquals(new String[]{"자아", "자어"}, pair);
         assertEquals(1, LearnedTypos.count(context));
-        assertNull(t.onWordEnd(context, "됐"));
+        assertNull(t.onWordEnd(context, "자어"));
 
-        t.onDelete("웬지", false);
-        assertNull(t.onWordEnd(context, "왠지"));
+        t.onDelete("가록", false);
+        assertNull(t.onWordEnd(context, "기록"));
 
         t.onDelete("사과", true);
         t.onCursorJump();
         assertNull(t.onWordEnd(context, "사고"));
 
         t.setEligible(false);
-        t.onDelete("몇일", true);
+        t.onDelete("계석", true);
         t.setEligible(true);
-        assertNull(t.onWordEnd(context, "며칠"));
+        assertNull(t.onWordEnd(context, "계속"));
 
         t.onDelete("안녕하세요", true);
         assertNull(t.onWordEnd(context, "사랑합니다"));
-        t.onDelete("됬", true);
-        assertNull(t.onWordEnd(context, "됬"));
+        t.onDelete("자아", true);
+        assertNull(t.onWordEnd(context, "자아"));
         assertEquals(1, LearnedTypos.count(context));
     }
 
@@ -184,30 +243,14 @@ public class LearnedTyposTest {
         assertEquals(0, LearnedTypos.autoCorrectionTotal(context));
     }
 
-    @Test public void ignoredListAndUnignore() {
-        assertTrue(LearnedTypos.ignore(context, "몇일"));
-        assertEquals(Arrays.asList("몇일"), LearnedTypos.ignored(context));
-        assertTrue(LearnedTypos.unignore(context, "몇일"));
-        assertTrue(LearnedTypos.ignored(context).isEmpty());
-    }
-
-    @Test public void ignoringOneCorrectionPreservesOtherPairsAndLegacyWordBlocks() {
-        LearnedTypos.prefs(context).edit().putString("excluded", "[\"몇일\"]").commit();
+    @Test public void oldIgnorePreferencesDoNotBlockNewCollection() {
+        LearnedTypos.prefs(context).edit()
+                .putString("excluded", "[\"가록\"]")
+                .putString("typo_ignored", "[\"자아\\t자어\"]").apply();
+        assertEquals(0, LearnedTypos.count(context));
+        assertTrue(LearnedTypos.observe(context, "가록", "기록"));
         assertTrue(LearnedTypos.observe(context, "자아", "자어"));
-        assertTrue(LearnedTypos.observe(context, "자아", "자이"));
-        LearnedTypos.ignorePair(context, "자아", "자어");
-        LearnedTypos.ignorePair(context, "자아", "자어");
-        assertEquals(Arrays.asList("몇일", "자아\t자어"), LearnedTypos.ignored(context));
-        assertEquals(1, LearnedTypos.count(context));
-        assertEquals("자이", LearnedTypos.list(context, LearnedTypos.Order.COUNT).get(0).to);
-        assertFalse(LearnedTypos.observe(context, "자아", "자어"));
-        assertTrue(LearnedTypos.observe(context, "자아", "자이"));
-        assertFalse(LearnedTypos.observe(context, "몇일", "며칠"));
-        assertTrue(LearnedTypos.unignore(context, "자아\t자어"));
-        assertTrue(LearnedTypos.observe(context, "자아", "자어"));
-        assertFalse(LearnedTypos.observe(context, "몇일", "며칠"));
-        assertTrue(LearnedTypos.unignore(context, "몇일"));
-        assertTrue(LearnedTypos.observe(context, "몇일", "며칠"));
+        assertEquals(2, LearnedTypos.count(context));
     }
 
     @Test public void ruleUsageTracksTotalLast30AndLastDate() {
@@ -255,14 +298,14 @@ public class LearnedTyposTest {
     @Test public void trackerLearnsOnlyAdjacentKeySlips() {
         assertArrayEquals(new String[]{"자아", "자어"}, track("자아", "자어"));
         assertArrayEquals(new String[]{"다짐", "가짐"}, track("다짐", "가짐"));
-        assertArrayEquals(new String[]{"고ㅓ", "과"}, track("고ㅓ", "과"));
-        assertNotNull(track("됬", "됐"));
+        assertNull(track("고ㅓ", "과"));
+        assertNull(track("됬", "됐"));
         assertNull(track("자이", "자오"));       // ㅣ and ㅗ are far apart
         assertNull(track("웬지", "왠지"));       // two keys changed: spelling rewrite
         assertNull(track("몇일", "며칠"));
         assertNull(track("사과", "사랑"));
         assertNull(track("자아", "자"));          // length change is not a slip
-        assertEquals(4, LearnedTypos.count(context));
+        assertEquals(2, LearnedTypos.count(context));
     }
 
     @Test public void curatedObserveStillAcceptsSpellingPairs() {

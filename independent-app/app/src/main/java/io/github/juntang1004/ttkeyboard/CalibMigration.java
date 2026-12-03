@@ -93,7 +93,7 @@ final class CalibMigration {
     }
 
     private static String samples(Map<String, ?> history) {
-        int limit = TouchHistory.LIMIT;
+        int limit = 4000; // The old SharedPreferences ring used 4,000 slots.
         int count = history.get("count") instanceof Integer ? (Integer) history.get("count") : 0;
         int next = history.get("next") instanceof Integer ? (Integer) history.get("next") : 0;
         count = Math.max(0, Math.min(count, limit));

@@ -46,7 +46,7 @@ public class SpellBookTest {
     @Test
     public void listsBundledCatalog() {
         List<SpellBook.Item> items = SpellBook.items(context);
-        assertEquals(363, items.size());
+        assertEquals(429, items.size());
         SpellBook.Item first = items.get(0);
         assertEquals("됬", first.id);
         assertEquals("됬다 → 됐다", first.display);
@@ -56,9 +56,23 @@ public class SpellBookTest {
         assertEquals("됐", first.right);
         assertEquals("됬 → 됐", first.example);
         SpellBook.Summary summary = SpellBook.summary(context);
-        assertEquals(363, summary.total);
-        assertEquals(363, summary.enabled);
+        assertEquals(429, summary.total);
+        assertEquals(429, summary.enabled);
         assertEquals(0, summary.disabled);
+    }
+
+    @Test
+    public void movingShipWordsPreservesAnExistingOptOutAndAllowsIndividualChanges() {
+        String legacy = "{리더|파트너|멤버|스폰서|인턴|챔피언}쉽";
+        SpellBook.setEnabled(context, legacy, false);
+        SpellBook.useCatalog(null);
+        SpellBook.items(context);
+        assertNull(SpellBook.suggest(context, "리더쉽"));
+        assertNull(SpellBook.suggest(context, "파트너쉽"));
+        assertNull(SpellBook.suggest(context, "멤버쉽"));
+        SpellBook.setEnabled(context, "파트너쉽", true);
+        assertEquals("파트너십", SpellBook.suggest(context, "파트너쉽").replacement);
+        assertNull(SpellBook.suggest(context, "멤버쉽"));
     }
 
     @Test

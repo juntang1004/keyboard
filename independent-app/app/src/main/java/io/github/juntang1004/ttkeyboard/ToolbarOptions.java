@@ -8,7 +8,7 @@ final class ToolbarOptions {
     static final String FILE = "keyboard_toolbar";
     static final String PHRASES = "tb_msg", CLIPBOARD = "tb_clip", SKETCH = "tb_sketch",
             CLIP_CHIP = "tb_clipchip", MIC = "tb_mic", UNDO = "tb_undo",
-            SETTINGS = "tb_settings", SCALE10 = "tb_scale10", GAP = "tb_gap";
+            SETTINGS = "tb_settings", SCALE10 = "tb_scale10";
 
     private ToolbarOptions() {}
 
@@ -25,21 +25,13 @@ final class ToolbarOptions {
         prefs(context).edit().putBoolean(key, value).apply();
     }
 
-    /** Toolbar size 0.5 to 1.0 times (Ext: tb_scale10 5..10). */
+    /** Keep the icon size chosen by users of builds that exposed the size slider. */
     static float scale(Context context) {
         return Math.max(5, Math.min(10, prefs(context).getInt(SCALE10, 10))) / 10f;
     }
 
-    /** Gap under the toolbar in dp (Ext.tbGap 0..30). */
-    static int gap(Context context) {
-        return Math.max(0, Math.min(30, prefs(context).getInt(GAP, 0)));
-    }
-
-    static void setScale10(Context context, int value) {
-        prefs(context).edit().putInt(SCALE10, Math.max(5, Math.min(10, value))).apply();
-    }
-
-    static void setGap(Context context, int value) {
-        prefs(context).edit().putInt(GAP, Math.max(0, Math.min(30, value))).apply();
+    static int height(float scale) {
+        int original = Math.round(38 * scale);
+        return original >= 30 ? original - 2 : original;
     }
 }

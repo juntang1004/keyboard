@@ -49,6 +49,8 @@ public final class FixLearn {
 
     public void reset() { presses.clear(); phase = 0; t0 = null; k0 = base = null; pressAtDel = null; }
 
+    boolean awaitingRetype() { return phase != 0; }
+
     /** 입력창에서 읽을 글 길이 */
     public int need() { return 48; }
 
@@ -111,7 +113,10 @@ public final class FixLearn {
         for (int i = 0; i < n; i++) {
             char a = del.get(i), b = re.get(i);
             if (a == b) continue;
-            if (!adjacent(idOf(a), idOf(b))) { skip("바꾼 글자가 붙은 키가 아님 (" + a + "→" + b + ")"); return null; }
+            String oldKey = idOf(a), newKey = idOf(b);
+            if (oldKey == null || (!oldKey.equals(newKey) && !adjacent(oldKey, newKey))) {
+                skip("바꾼 글자가 붙은 키가 아님 (" + a + "→" + b + ")"); return null;
+            }
             bad++;
         }
         if (bad == 0) { skip("지우고 그대로 다시 침"); return null; }
@@ -128,13 +133,14 @@ public final class FixLearn {
                 if (p.ch == b) r.touches.add(new Learned(p.id, p.id, p.dx, p.dy, false));
                 else {
                     String want = idOf(b);
+                    if (p.id.equals(want)) continue; // Shift error doesn't move the physical key.
                     float[] cp = center(p.id), cw = center(want);
                     if (cp != null && cw != null) r.touches.add(new Learned(want, p.id, p.dx + cp[0] - cw[0], p.dy + cp[1] - cw[1], true));
                 }
             }
         }
         // 오타 쌍: 지운 곳이 들어 있는 어절 (스페이스를 넘어 지웠으면 만들지 않음)
-        if (!del.contains(' ') && !re.contains(' ')) {
+        if (!del.contains(' ')) {
             int ws = at;
             while (ws > 0 && !isBreak(k0.get(ws - 1))) ws--;
             List<Character> wrong = new ArrayList<>(k0.subList(ws, k0.size()));

@@ -72,6 +72,8 @@ final class DorokTypo {
         return Math.log((cnt + 8.0 * pu) / (uni[ia] + 8.0));
     }
 
+    static boolean languageModelReady() { return lmReady; }
+
     /** 글이 얼마나 자연스러운가 (클수록 자연스러움). 앞은 띄어쓰기라고 본다. */
     static double score(String text) {
         double s = 0;
@@ -175,7 +177,7 @@ final class DorokTypo {
                     - ll(pressed, x, y, bias(context, landscape, pressed));
         }
         Stroke stroke = new Stroke(c, alt, llr);
-        if (alt != 0 && TouchLearning.enabled(context)) {
+        if (Float.isFinite(x) && Float.isFinite(y) && TouchLearning.enabled(context)) {
             stroke.x = x;
             stroke.y = y;
             stroke.landscape = landscape;
@@ -292,6 +294,25 @@ final class DorokTypo {
         return start;
     }
 
+    static boolean spaceRuleCovers(String from, String to) {
+        if (!lmReady || !LearnedCorrectionParts.bottomKeyCorrection(from, to)) return false;
+        Fix multiple = findMultipleIsolatedVowelSplits(from);
+        if (matchesPair(multiple, from, to)) return true;
+        Fix isolated = findIsolatedVowelSplit(from);
+        if (matchesPair(isolated, from, to)) return true;
+        List<Stroke> keys = new ArrayList<>();
+        for (char key : FixLearn.keys(from)) {
+            // A stored typo has no physical touch evidence. Require language confirmation on its own.
+            keys.add(new Stroke(key, OVER.indexOf(key) >= 0 ? ' ' : 0, -10));
+        }
+        Fix fix = new DorokTypo().findInText(keys, from, 0);
+        return matchesPair(fix, from, to) && automatic(fix);
+    }
+
+    private static boolean matchesPair(Fix fix, String from, String to) {
+        return fix != null && from.equals(fix.oldTail) && to.equals(fix.newTail);
+    }
+
     Fix findInText(List<Stroke> strokes, String before, int start) {
         if (!lmReady || strokes.isEmpty()) return null;
         int n = strokes.size();
@@ -345,7 +366,8 @@ final class DorokTypo {
                 // when evaluated as one word. Keep the intended space in the edit.
                 d = Math.max(d, T_AUTO_UU + 0.1);
             } else if (llr < -9) {
-                if (gain < 15 || !confirmedCenterSplit(oldRun, newRun, s.c)) {
+                if (gain < 15 || !(confirmedCenterSplit(oldRun, newRun, s.c)
+                        || confirmedParticleSplit(oldRun, newRun, s.c))) {
                     keys[i] = keep;
                     continue;
                 }
@@ -377,9 +399,7 @@ final class DorokTypo {
         int space = split.indexOf(' ');
         if ((key != 'ㅜ' && key != 'ㅠ') || space < 1 || split.length() - space < 2
                 || typed.length() != split.length() || KoreanLexicon.attested(typed)) return false;
-        char absorbed = typed.charAt(space);
-        if (absorbed < '가' || absorbed > '힣' || (absorbed - '가') / 28 % 21 != (key == 'ㅜ' ? 13 : 17))
-            return false;
+        if (!absorbedVowelAt(typed, space, key)) return false;
         String joined = split.substring(0, space) + split.substring(space + 1);
         double typedScore = score(typed), splitScore = score(split), joinedScore = score(joined);
         // A single syllable on the right can be the start of an unfinished word.
@@ -496,6 +516,25 @@ final class DorokTypo {
         }
         return typed.regionMatches(0, split, 0, at)
                 && typed.regionMatches(at + 1, split, at + 1, typed.length() - at - 1);
+    }
+
+    private static boolean confirmedParticleSplit(String typed, String split, char key) {
+        int space = split.indexOf(' ');
+        if (space < 2 || split.length() - space < 3 || typed.length() != split.length()
+                || KoreanLexicon.attested(typed) || !absorbedVowelAt(typed, space, key)
+                || "은는을를".indexOf(split.charAt(space - 1)) < 0) return false;
+        String noun = split.substring(0, space - 1);
+        String right = split.substring(space + 1);
+        if (!KoreanLexicon.attested(noun) || !right.chars().allMatch(c -> c >= '가' && c <= '힣'))
+            return false;
+        String joined = split.substring(0, space) + right;
+        return !KoreanLexicon.attested(joined) && score(split) - score(joined) >= 1;
+    }
+
+    private static boolean absorbedVowelAt(String typed, int index, char key) {
+        int syllable = typed.charAt(index) - '가';
+        return (key == 'ㅜ' || key == 'ㅠ') && syllable >= 0 && syllable < 11172
+                && syllable / 28 % 21 == (key == 'ㅜ' ? 13 : 17);
     }
 
     private static boolean attestedToken(String word) {

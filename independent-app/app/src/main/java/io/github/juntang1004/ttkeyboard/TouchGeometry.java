@@ -22,6 +22,7 @@ final class TouchGeometry {
 
     private TouchGeometry() {}
     static RectF bounds(int key) { return new RectF(CELLS[key]); }
+    static int row(int key) { return (int) CELLS[key].top + 1; }
     static boolean valid(int key) { return key >= 0 && key < COUNT; }
     static boolean page(EditorPolicy.Page p) { return p == EditorPolicy.Page.KOREAN || p == EditorPolicy.Page.ENGLISH; }
     static int index(EditorPolicy.Page p, String key) {

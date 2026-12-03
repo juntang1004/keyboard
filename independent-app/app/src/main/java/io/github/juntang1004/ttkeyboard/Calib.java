@@ -2,7 +2,6 @@ package io.github.juntang1004.ttkeyboard;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -21,6 +20,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Future;
 
 /**
  * 오타 학습 · 터치 범위 보정 (쿼티 한글/영어 자판).
@@ -151,9 +151,14 @@ public final class Calib {
 
     private static boolean loaded, on;
     private static final Map<String, float[]> map = new HashMap<>();
-    static final List<Sample> samples = new ArrayList<>();
+    static final java.util.ArrayDeque<Sample> samples = new java.util.ArrayDeque<>();
+    private static final List<Sample> pendingSave = new ArrayList<>();
+    private static TouchSampleStore sampleStore;
+    private static boolean historyLoaded;
+    private static int[] learningOwners;
+    private static final float MAX_LEARN_ERROR_PX = 15f;
+    private static float keyWidthPx, keyHeightPx;
     static float aspect = 1.45f;        // 키 높이 / 키 너비 (실제 키보드에서 본 값)
-    private static final int MAX_SAMPLES = 4000;
 
     private static SharedPreferences sp(Context c) { return c.getSharedPreferences(FILE, Context.MODE_PRIVATE); }
     /** TT port: own storage file (same keys as DOROK thock_ext calib_*). */
@@ -165,8 +170,15 @@ public final class Calib {
         try {
             CalibMigration.run(c, sp(c));       // TT port: 0.4.0 TouchHistory -> DOROK Calib format, once
             SharedPreferences p = sp(c);
+            sampleStore = new TouchSampleStore(c, p);
             on = p.getBoolean("calib_on", false);
             aspect = p.getFloat("calib_aspect", 1.45f);
+            keyWidthPx = p.getInt("calib_key_width_px", 0);
+            keyHeightPx = p.getInt("calib_key_height_px", 0);
+            if (keyWidthPx <= 0 || keyHeightPx <= 0) {
+                keyWidthPx = Math.max(1f, c.getResources().getDisplayMetrics().widthPixels / 10f);
+                keyHeightPx = keyWidthPx * aspect;
+            }
             map.clear();
             String m = p.getString("calib_map", null);
             if (m != null) {
@@ -184,18 +196,46 @@ public final class Calib {
                 byte[] b = java.util.Base64.getDecoder().decode(pb);
                 if (b.length == paint.length) { System.arraycopy(b, 0, paint, 0, b.length); for (byte x : b) if (x >= 0) painted++; }
             }
-            samples.clear();
-            String s = p.getString("calib_samples", null);
-            if (s != null && !s.isEmpty()) {
-                for (String rec : s.split(";")) {
-                    String[] f = rec.split("\\|");
-                    if (f.length >= 4) samples.add(new Sample(f[0], f[1], Float.parseFloat(f[2]), Float.parseFloat(f[3]), f.length >= 5 && f[4].length() == 1 ? f[4].charAt(0) : '?'));
-                }
-            }
         } catch (Throwable t) { android.util.Log.w("TTCalib", "load", t); }
     }
 
+    /** Typing doesn't need to read old samples. Load them when opening the learning screens. */
+    static void loadHistory(Context c) {
+        load(c);
+        if (historyLoaded || sampleStore == null) return;
+        java.util.ArrayDeque<Sample> saved = sampleStore.read();
+        if (saved == null) return;
+        samples.clear();
+        for (Sample point : saved) if (learnable(point)) addToHistory(point);
+        for (Sample point : pendingSave) addToHistory(point);
+        historyLoaded = true;
+    }
+
+    /** Capture unsaved confirmed samples on the IME/settings thread, with the queued database snapshot. */
+    static Future<java.util.ArrayDeque<Sample>> exportSamples(Context c) {
+        load(c);
+        if (sampleStore == null) throw new IllegalStateException("Touch history is unavailable");
+        return sampleStore.readAsync(new ArrayList<>(pendingSave));
+    }
+
+    private static boolean recordSample(Sample sample) {
+        if (!learnable(sample)) return false;
+        if (historyLoaded) addToHistory(sample);
+        pendingSave.add(sample);
+        return true;
+    }
+
+    private static boolean learnable(Sample sample) {
+        return sample.ok() || nearError(sample.t, sample.dx, sample.dy);
+    }
+
+    private static void addToHistory(Sample sample) {
+        if (samples.size() == TouchHistory.LIMIT) samples.removeFirst();
+        samples.addLast(sample);
+    }
+
     private static void saveMap(Context c) {
+        learningOwners = null;
         try {
             JSONObject o = new JSONObject();
             for (Map.Entry<String, float[]> e : map.entrySet()) {
@@ -245,6 +285,42 @@ public final class Calib {
         return out;
     }
 
+    /** Accept slips near the intended key's active recognition area, including drawn cells. */
+    static boolean nearError(String intended, float dx, float dy) {
+        Geo g = standard();
+        int key = g.indexOf(intended);
+        if (key < 0 || !Float.isFinite(dx) || !Float.isFinite(dy)) return false;
+        if (learningOwners == null) {
+            learningOwners = baseOwners(on ? map : null, -1);
+            if (on && painted > 0) {
+                for (int i = 0; i < paint.length; i++)
+                    if (paint[i] >= 0) learningOwners[i] = paint[i];
+            }
+        }
+        float[] r = g.rects.get(key);
+        float x = (r[0] + r[2]) / 2 + dx;
+        float y = (r[1] + r[3]) / 2 + dy;
+        // Keep a touch exactly on the limit within range after coordinate rounding.
+        float limit = MAX_LEARN_ERROR_PX + 0.0001f;
+        float marginX = limit / keyWidthPx;
+        float marginY = limit / keyHeightPx;
+        float halfCell = 0.5f / GR;
+        int left = Math.max(0, (int) Math.floor((x - marginX) * GR));
+        int right = Math.min(GW - 1, (int) Math.floor((x + marginX) * GR));
+        int top = Math.max(0, (int) Math.floor((y - marginY - GY0) * GR));
+        int bottom = Math.min(GH - 1, (int) Math.floor((y + marginY - GY0) * GR));
+        for (int row = top; row <= bottom; row++) {
+            for (int col = left; col <= right; col++) {
+                int i = row * GW + col;
+                if (learningOwners[i] != key) continue;
+                float ex = Math.max(0, Math.abs(cellX(i) - x) - halfCell) * keyWidthPx;
+                float ey = Math.max(0, Math.abs(cellY(i) - y) - halfCell) * keyHeightPx;
+                if (ex * ex + ey * ey <= limit * limit) return true;
+            }
+        }
+        return false;
+    }
+
     static int pickEx(Geo g, float x, float y, Map<String, float[]> params, int except) {
         int best = -1;
         float bs = Float.MAX_VALUE;
@@ -274,8 +350,8 @@ public final class Calib {
         return false;
     }
 
-    static void pushUndo() {
-        undo.push(paint.clone());
+    static void pushUndo(byte[] before) {
+        undo.push(before);
         while (undo.size() > 40) undo.removeLast();
     }
 
@@ -291,6 +367,7 @@ public final class Calib {
     static void clearUndo() { undo.clear(); }
 
     static void savePaint(Context c) {
+        learningOwners = null;
         int n = 0;
         for (byte b : paint) if (b >= 0) n++;
         painted = n;
@@ -312,19 +389,19 @@ public final class Calib {
     }
 
     static void saveSamples(Context c) {
-        if (c == null) return;
-        try {
-            while (samples.size() > MAX_SAMPLES) samples.remove(0);
-            StringBuilder sb = new StringBuilder();
-            for (Sample s : samples) {
-                if (sb.length() > 0) sb.append(';');
-                sb.append(s.t).append('|').append(s.p).append('|').append(Math.round(s.dx * 1000) / 1000f).append('|').append(Math.round(s.dy * 1000) / 1000f).append('|').append(s.src);
-            }
-            sp(c).edit().putString("calib_samples", sb.toString()).putFloat("calib_aspect", aspect).apply();
-        } catch (Throwable t) { android.util.Log.w("TTCalib", "saveSamples", t); }
+        if (c == null || pendingSave.isEmpty()) return;
+        load(c);
+        if (sampleStore == null) return;
+        sampleStore.append(new ArrayList<>(pendingSave));
+        pendingSave.clear();
     }
 
-    static void clearSamples(Context c) { load(c); samples.clear(); saveSamples(c); }
+    static void clearSamples(Context c) {
+        load(c);
+        samples.clear();
+        pendingSave.clear();
+        if (sampleStore != null) sampleStore.clear(null);
+    }
 
     static boolean isOn(Context c) { load(c); return on; }
     static void setOn(Context c, boolean v) { load(c); on = v; saveMap(c); }
@@ -366,8 +443,8 @@ public final class Calib {
     /** id → {가중 좌우 합, 가중 상하 합, 가중치 합, 개수} : 최근 RECENT개, 오래될수록 가볍게 */
     static Map<String, float[]> weightedSums() {
         Map<String, float[]> sum = new HashMap<>();
-        for (int i = samples.size() - 1; i >= 0; i--) {
-            Sample s = samples.get(i);
+        for (Iterator<Sample> it = samples.descendingIterator(); it.hasNext();) {
+            Sample s = it.next();
             float[] a = sum.get(s.t);
             if (a == null) sum.put(s.t, a = new float[4]);
             if (a[3] >= RECENT) continue;
@@ -399,50 +476,83 @@ public final class Calib {
         return out;
     }
 
-    static void applyRecommended(Context c) {
-        load(c);
-        Map<String, float[]> r = recommend();
+    static final class Recommendation {
+        final Map<String, float[]> before, after;
+        final byte[] beforePaint, afterPaint;
+        final boolean clearPaint;
+
+        Recommendation(Map<String, float[]> after, boolean clearPaint) {
+            this.before = on ? new HashMap<>(map) : java.util.Collections.emptyMap();
+            this.after = after;
+            byte[] drawn = painted == 0 ? null : paint.clone();
+            beforePaint = on ? drawn : null;
+            afterPaint = clearPaint ? null : drawn;
+            this.clearPaint = clearPaint;
+        }
+    }
+
+    static Recommendation previewRecommendation(Context c, String id, boolean clearPaint) {
+        loadHistory(c);
+        if (id == null) return new Recommendation(recommend(), clearPaint);
+        int count = 0;
+        for (Sample s : samples) if (s.t.equals(id)) count++;
+        if (count < 5) return null;
+        Map<String, float[]> after = new HashMap<>(map);
+        float[] next = recommend().get(id);
+        if (next == null) after.remove(id);
+        else after.put(id, next);
+        return new Recommendation(after, false);
+    }
+
+    static void applyRecommendation(Context c, Recommendation recommendation) {
+        if (recommendation.clearPaint) {
+            java.util.Arrays.fill(paint, (byte) -1);
+            undo.clear();
+            savePaint(c);
+        }
         map.clear();
-        map.putAll(r);
+        map.putAll(recommendation.after);
         on = true;
         saveMap(c);
     }
 
+    static void applyRecommended(Context c) {
+        applyRecommendation(c, previewRecommendation(c, null, false));
+    }
+
     /** 그린 범위를 모두 지우고 추천 범위만 */
     static void applyRecommendedClean(Context c) {
-        load(c);
-        java.util.Arrays.fill(paint, (byte) -1);
-        undo.clear();
-        savePaint(c);
-        applyRecommended(c);
+        applyRecommendation(c, previewRecommendation(c, null, true));
     }
 
     static int countSrc(char src) { int n = 0; for (Sample s : samples) if (s.src == src) n++; return n; }
 
     static void removeSrc(Context c, char src) {
-        for (Iterator<Sample> it = samples.iterator(); it.hasNext(); ) if (it.next().src == src) it.remove();
+        load(c);
+        samples.removeIf(sample -> sample.src == src);
+        pendingSave.removeIf(sample -> sample.src == src);
+        if (sampleStore != null) sampleStore.clear(src);
         saveSamples(c);
     }
 
     /** 이 키만 추천 범위로 (기록이 5번보다 적으면 false) */
     static boolean applyRecommendedKey(Context c, String id) {
-        load(c);
-        float[] r = recommend().get(id);
-        int n = 0;
-        for (Sample s : samples) if (s.t.equals(id)) n++;
-        if (n < 5) return false;
-        float sc = param(id)[2];
-        setParam(c, id, r == null ? 0 : r[0], r == null ? 0 : r[1], sc);
-        on = true;
-        saveMap(c);
+        Recommendation recommendation = previewRecommendation(c, id, false);
+        if (recommendation == null) return false;
+        applyRecommendation(c, recommendation);
         return true;
     }
 
     /** 키보드 높이를 바꾸면 키 모양(높이/너비)이 바뀐다: 설정 화면 그림도 같은 비율로 */
-    static void setAspect(Context c, float v) {
-        if (v <= 0 || Math.abs(v - aspect) < 0.02f) return;
-        aspect = v;
-        sp(c).edit().putFloat("calib_aspect", v).apply();
+    static void setKeyPixels(Context c, int width, int height) {
+        if (width <= 0 || height <= 0) return;
+        load(c);
+        if (keyWidthPx == width && keyHeightPx == height) return;
+        keyWidthPx = width;
+        keyHeightPx = height;
+        aspect = height / (float) width;
+        sp(c).edit().putFloat("calib_aspect", aspect).putInt("calib_key_width_px", width)
+                .putInt("calib_key_height_px", height).apply();
     }
 
 
@@ -451,14 +561,19 @@ public final class Calib {
 
     /** usePaint=false: 그린 범위 없이 */
     static int errorsWith(Map<String, float[]> params, boolean usePaint) {
+        return errorsWith(samples, params, usePaint && painted != 0 ? paint : null);
+    }
+
+    static int errorsWith(Iterable<Sample> history, Map<String, float[]> params, byte[] overrides) {
         Geo g = standard();
         int err = 0;
-        for (Sample s : samples) {
+        for (Sample s : history) {
             int i = g.indexOf(s.t);
             if (i < 0) continue;
             float[] r = g.rects.get(i);
             float x = (r[0] + r[2]) / 2f + s.dx, y = (r[1] + r[3]) / 2f + s.dy;
-            int k = usePaint ? pickStd(x, y, params) : pick(g, x, y, params);
+            int cell = overrides == null ? -1 : cell(x, y);
+            int k = cell < 0 || overrides[cell] < 0 ? pick(g, x, y, params) : overrides[cell];
             if (k < 0 || !g.ids.get(k).equals(s.t)) err++;
         }
         return err;
@@ -501,7 +616,7 @@ public final class Calib {
     private static final int SETTLE = 6;
     private static final class Pend { final Sample s; final int seq; Pend(Sample s, int seq) { this.s = s; this.seq = seq; } }
     private static final ArrayList<Pend> pend = new ArrayList<>();
-    private static int keySeq, unsaved;
+    private static int keySeq;
     private static final java.util.Random rnd = new java.util.Random();
 
     /** 글자·스페이스·마침표가 입력됨 (dx, dy = 눌린 키 가운데에서 벗어난 정도) */
@@ -515,7 +630,7 @@ public final class Calib {
     static void noteBackspace(Context c, float dx, float dy) {
         if (!pend.isEmpty() && pend.get(pend.size() - 1).seq == keySeq) pend.remove(pend.size() - 1);
         if (keySeq > 0) keySeq--;
-        if (rnd.nextFloat() < normalRate(BS)) { samples.add(new Sample(BS, BS, dx, dy, 'N')); unsaved++; }
+        if (rnd.nextFloat() < normalRate(BS)) recordSample(new Sample(BS, BS, dx, dy, 'N'));
         settle(c, false);
     }
 
@@ -539,20 +654,18 @@ public final class Calib {
         if (ls == null) return;
         boolean err = false;
         for (Learned l : ls) {
-            if (l.error) { samples.add(new Sample(l.want, l.pressed, l.dx, l.dy, 'F')); err = true; }
-            else if (rnd.nextFloat() < normalRate(l.want)) samples.add(new Sample(l.want, l.want, l.dx, l.dy, 'N'));
-            else continue;
-            unsaved++;
+            if (l.error) err |= recordSample(new Sample(l.want, l.pressed, l.dx, l.dy, 'F'));
+            else if (rnd.nextFloat() < normalRate(l.want)) recordSample(new Sample(l.want, l.want, l.dx, l.dy, 'N'));
         }
         settle(c, false);
-        if (err) { unsaved = 0; saveSamples(c); }        // 오타 기록은 바로 저장
+        if (err) saveSamples(c);
     }
 
     /** 확정된 기록을 넣는다. finish = 입력을 마칠 때 (아직 덜 확정된 건 버림) */
     static void settle(Context c, boolean finish) {
-        while (!pend.isEmpty() && pend.get(0).seq <= keySeq - SETTLE) { samples.add(pend.remove(0).s); unsaved++; }
+        while (!pend.isEmpty() && pend.get(0).seq <= keySeq - SETTLE) recordSample(pend.remove(0).s);
         if (finish) { pend.clear(); keySeq = 0; }
-        if (unsaved >= (finish ? 1 : 25)) { unsaved = 0; saveSamples(c); }
+        if (pendingSave.size() >= (finish ? 1 : 128)) saveSamples(c);
     }
 
     // ------------------------------------------------------------------ 두벌식 조합 (따라 쓰기 화면용)
@@ -713,7 +826,7 @@ public final class Calib {
             int i = g.indexOf(want);
             if (i < 0) return;
             float[] r = g.rects.get(i);
-            samples.add(new Sample(want, pressed, (x - (r[0] + r[2]) / 2f) / g.uw, (y - (r[1] + r[3]) / 2f) / g.uh, 'T'));
+            recordSample(new Sample(want, pressed, (x - (r[0] + r[2]) / 2f) / g.uw, (y - (r[1] + r[3]) / 2f) / g.uh, 'T'));
         }
 
         /**
@@ -750,8 +863,7 @@ public final class Calib {
     /** 한 번에 넣는 기록 (따라 쓰기 외 경로: 0.4 TouchHistory.record 어댑터). 평소 기록과 같이 모았다가 저장 */
     static void addSample(Context c, Sample s) {
         load(c);
-        samples.add(s);
-        unsaved++;
+        recordSample(s);
         settle(c, false);
     }
 
@@ -797,34 +909,45 @@ public final class Calib {
     }
 
     /** 테스트·마이그레이션용: 메모리 상태를 다시 읽게 한다 */
-    static void reloadForTest() { loaded = false; undo.clear(); pend.clear(); keySeq = 0; unsaved = 0; training = false; trainer = null; MapView.resetView(); }
+    static void reloadForTest() {
+        loaded = historyLoaded = false;
+        learningOwners = null;
+        samples.clear();
+        pendingSave.clear();
+        undo.clear();
+        pend.clear();
+        keySeq = 0;
+        training = false;
+        trainer = null;
+    }
 
     // ------------------------------------------------------------------ 설정 화면 그림
     /**
-     * 자판 그림.
-     *  결과(regions=false): 터치 점 초록/빨강/파랑.
-     *  상세(regions=true): 키를 안 골랐으면 키마다 색칠, 골랐으면 그 키의 범위만 색칠 + 그 키의 터치 점.
-     *  그리기 모드: 손가락으로 그 키의 범위를 그리거나 지운다.
+     * 터치 기록과 인식 범위를 그린다. 선택한 키의 범위를 같은 지도 위에서 칠하거나 지울 수 있다.
      */
     public static final class MapView extends View {
         public interface Pick { void on(String id); }
 
         private static final float TOP = -GY0, BOT = 0.45f;      // 자판 위아래 여백 (줄 높이 배) = 격자 범위
-        private static final int[] LIGHT_REGIONS = {0xff96c5f1, 0xfff1ab81, 0xff9edbbc, 0xffc9b1ef,
-                0xfff4db77, 0xffe9a2bf, 0xff97dce4, 0xffc8c5d0};
-        private static final int[] DARK_REGIONS = {0xff244f79, 0xff71371d, 0xff245b46, 0xff523975,
-                0xff625527, 0xff733b53, 0xff255b68, 0xff51505e};
         static final int HIT_DOT = 0xff2ead5b;
         static final int MISS_DOT = 0xffe5484d;
+        private static final int DOTS_PER_LAYER = 2200;
         static int incomingDot(boolean dark) { return dark ? 0xff6cb4ff : 0xff2563eb; }
-        private final boolean regions;
-        private final int cText, cLine, cAccent;
+        private final int cText, cAccent, surface;
         private final boolean dark;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Typeface keyTypeface =
+                android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL);
         private final RectF rf = new RectF();
         private final Drawable emoji;
-        private Bitmap raster;
-        private int[] px, base, baseEx, owners;
+        private final android.graphics.Path boundaries = new android.graphics.Path();
+        private final android.graphics.Path selectedBoundary = new android.graphics.Path();
+        private final android.graphics.Path selectedArea = new android.graphics.Path();
+        private boolean edgesDirty = true;
+        private int[] base, baseEx, owners;
+        private Map<String, float[]> previewParams;
+        private byte[] previewPaint;
+        private List<List<Sample>> dots;
         String sel;
         Pick pick;
         boolean editing;
@@ -833,11 +956,10 @@ public final class Calib {
         Runnable onEdited;
         private float lastX, lastY;
         private boolean stroking;
-        /** 확대·이동 (페이지를 다시 그려도 유지). pan은 보이는 화면 크기에 대한 비율 */
-        static float zoom = 1f, panFx, panFy;
-        static boolean hideDots;
-
-        static void resetView() { zoom = 1f; panFx = 0; panFy = 0; }
+        private byte[] beforeStroke;
+        /** pan은 보이는 화면 크기에 대한 비율 */
+        private float zoom = 1f, panFx, panFy;
+        boolean hideDots;
 
         private float panX() { return panFx * getWidth(); }
         private float panY() { return panFy * getHeight(); }
@@ -862,13 +984,32 @@ public final class Calib {
         /** 화면 크기의 비율만큼 이동 (오른쪽·아래가 +) */
         void panBy(float fx, float fy) { panFx += fx; panFy += fy; clampPan(); invalidate(); }
 
-        void fit() { resetView(); invalidate(); }
+        void fit() { zoom = 1f; panFx = panFy = 0; invalidate(); }
 
         void setHideDots(boolean v) { hideDots = v; invalidate(); }
 
-        public MapView(Context c, boolean regions, int cText, int cLine, int cAccent, boolean dark) {
+        void startEditing() {
+            editing = true;
+            base = null;
+            refresh();
+        }
+
+        void focusPreviewKey(String key) {
+            sel = key;
+            int selected = selIdx();
+            if (selected < 0) return;
+            float[] bounds = standard().rects.get(selected);
+            zoom = Math.min(3f, 8f / (bounds[2] - bounds[0]));
+            panFx = (bounds[0] + bounds[2]) / 20f * zoom - 0.5f;
+            panFy = (TOP + (bounds[1] + bounds[3]) / 2f) / (4 + TOP + BOT) * zoom - 0.5f;
+        }
+
+        public MapView(Context c, int cText, int cAccent, int surface, boolean dark) {
             super(c);
-            this.regions = regions; this.cText = cText; this.cLine = cLine; this.cAccent = cAccent; this.dark = dark;
+            this.cText = cText;
+            this.cAccent = cAccent;
+            this.surface = surface;
+            this.dark = dark;
             emoji = c.getDrawable(R.drawable.ic_emoji).mutate();
             emoji.setTint(cText);
         }
@@ -885,66 +1026,162 @@ public final class Calib {
             setMeasuredDimension(w, Math.round(uy * (4 + TOP + BOT)));
         }
 
-        void refresh() { raster = null; base = null; baseEx = null; invalidate(); }
-
-        private void ensureBase() {
-            if (base == null) base = baseOwners(map, -1);
-            int s = selIdx();
-            if (s >= 0 && baseEx == null) baseEx = baseOwners(map, s);
+        @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            edgesDirty = true;
         }
 
-        private void fillRaster() {
-            ensureBase();
-            if (px == null) px = new int[GW * GH];
-            int s = selIdx();
-            int on = Color.argb(dark ? 170 : 150, Color.red(cAccent), Color.green(cAccent), Color.blue(cAccent));
-            int off = dark ? 0x12FFFFFF : 0x0D000000;
-            if (s >= 0) {
-                for (int c = 0; c < px.length; c++) px[c] = (paint[c] >= 0 ? paint[c] : base[c]) == s ? on : off;
-            } else {
-                if (owners == null) owners = new int[px.length];
-                for (int c = 0; c < px.length; c++) owners[c] = paint[c] >= 0 ? paint[c] : base[c];
-                int[] colors = TouchRegionColors.assign(owners, GW, standard().ids.size());
-                int[] palette = dark ? DARK_REGIONS : LIGHT_REGIONS;
-                for (int i = 0; i < colors.length; i++) {
-                    int index = colors[i];
-                    colors[i] = index < palette.length ? palette[index]
-                            : Color.HSVToColor(new float[]{(index * 137) % 360, 0.58f, dark ? 0.43f : 0.97f});
+        void refresh() {
+            edgesDirty = true;
+            invalidate();
+        }
+
+        void showPreview(Map<String, float[]> params, byte[] drawn) {
+            previewParams = params;
+            previewPaint = drawn;
+            base = null;
+            refresh();
+        }
+
+        private void updateBoundaries() {
+            updateOwners();
+            int selected = selIdx();
+            boundaries.rewind();
+            selectedBoundary.rewind();
+            selectedArea.rewind();
+            float dx = getWidth() / (float) GW, dy = getHeight() / (float) GH;
+            for (int y = 0; y < GH; y++) {
+                for (int x = 0; x < GW; x++) {
+                    int i = y * GW + x, owner = owners[i];
+                    if (selected >= 0 && owner == selected) {
+                        selectedArea.addRect(x * dx, y * dy, (x + 1) * dx, (y + 1) * dy,
+                                android.graphics.Path.Direction.CW);
+                    }
+                    if (x + 1 < GW && owner != owners[i + 1]) {
+                        edge(owner == selected || owners[i + 1] == selected,
+                                (x + 1) * dx, y * dy, (x + 1) * dx, (y + 1) * dy);
+                    }
+                    if (y + 1 < GH && owner != owners[i + GW]) {
+                        edge(owner == selected || owners[i + GW] == selected,
+                                x * dx, (y + 1) * dy, (x + 1) * dx, (y + 1) * dy);
+                    }
                 }
-                for (int c = 0; c < px.length; c++) px[c] = colors[owners[c]];
             }
-            if (raster == null) raster = Bitmap.createBitmap(GW, GH, Bitmap.Config.ARGB_8888);
-            raster.setPixels(px, 0, GW, 0, 0, GW, GH);
+            edgesDirty = false;
+        }
+
+        private void edge(boolean selected, float x1, float y1, float x2, float y2) {
+            android.graphics.Path path = selected ? selectedBoundary : boundaries;
+            path.moveTo(x1, y1);
+            path.lineTo(x2, y2);
+        }
+
+        private static int withAlpha(int color, int alpha) {
+            return color & 0x00ffffff | alpha << 24;
+        }
+
+        private void updateOwners() {
+            boolean showSavedRanges = on || editing;
+            Map<String, float[]> range = previewParams != null ? previewParams : showSavedRanges ? map : null;
+            byte[] drawn = previewParams != null ? previewPaint : showSavedRanges ? paint : null;
+            if (base == null) base = baseOwners(range, -1);
+            if (owners == null) owners = new int[GW * GH];
+            for (int i = 0; i < owners.length; i++) owners[i] = drawn != null && drawn[i] >= 0 ? drawn[i] : base[i];
+        }
+
+        /** Layers: correct hits, errors measured against the selected key, and the reverse errors. */
+        int dotLayer(Sample sample) {
+            if (sel == null) return sample.ok() ? 0 : 1;
+            if (sample.p.equals(sel)) return sample.ok() ? 0 : 1;
+            if (sample.t.equals(sel)) return 2;
+            return -1;
+        }
+
+        private void collectDots() {
+            Geo g = standard();
+            int[] count = new int[3], seen = new int[3];
+            for (Sample s : samples) {
+                int layer = dotLayer(s);
+                if (layer >= 0) count[layer]++;
+            }
+            dots = java.util.Arrays.asList(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+            java.util.BitSet markedErrors = new java.util.BitSet(GW * GH);
+            for (Sample s : samples) {
+                int layer = dotLayer(s);
+                if (layer < 0) continue;
+                int limit = Math.min(DOTS_PER_LAYER, count[layer]);
+                int previous = seen[layer]++;
+                if (previous * limit / count[layer] == seen[layer] * limit / count[layer]) continue;
+                if (sel == null && layer == 1) {
+                    int key = g.indexOf(s.t);
+                    if (key < 0) continue;
+                    float[] r = g.rects.get(key);
+                    int cell = cell((r[0] + r[2]) / 2f + s.dx, (r[1] + r[3]) / 2f + s.dy);
+                    if (cell >= 0 && markedErrors.get(cell)) continue;
+                    if (cell >= 0) markedErrors.set(cell);
+                }
+                dots.get(layer).add(s);
+            }
         }
 
         @Override
         protected void onDraw(Canvas c) {
-            Geo g = standard();
-            float ux = ux(), uy = uy(), y0 = TOP * uy, in = dp(2.5f);
-            boolean one = sel != null;                          // 키를 골랐으면 그 키의 범위만 색칠
-            float z = regions ? zoom : 1f;
+            c.drawColor(surface);
+            if (edgesDirty) updateBoundaries();
             c.save();
             c.clipRect(0, 0, getWidth(), getHeight());
-            if (regions) { c.translate(-panX(), -panY()); c.scale(z, z); }
-            if (regions || sel != null) {
-                if (raster == null) fillRaster();
-                rf.set(0, 0, getWidth(), getHeight());
-                p.setFilterBitmap(false);
-                c.drawBitmap(raster, null, rf, p);
+            c.translate(-panX(), -panY());
+            c.scale(zoom, zoom);
+            boolean showArea = editing || previewParams != null;
+            if (showArea && sel != null) {
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(withAlpha(cAccent, 140));
+                c.drawPath(selectedArea, p);
             }
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(dp(.8f) / zoom);
+            int edgeColor = dark ? Color.WHITE : Color.BLACK;
+            p.setColor(edgeColor);
+            if (!editing) c.drawPath(boundaries, p);
+            p.setColor(showArea ? cAccent : edgeColor);
+            if (showArea) p.setStrokeWidth(dp(1.2f) / zoom);
+            c.drawPath(selectedBoundary, p);
+            drawKeys(c, false);
+            if (!hideDots) drawDots(c);
+            drawKeys(c, true);
+            c.restore();
+            if (previewParams == null && zoom > 1.01f) {
+                p.setStyle(Paint.Style.FILL);
+                p.setTextSize(dp(11));
+                p.setTextAlign(Paint.Align.RIGHT);
+                p.setColor(cText);
+                c.drawText(String.format(java.util.Locale.ROOT, "%.1f배", zoom), getWidth() - dp(6), dp(14), p);
+            }
+            if (editing && stroking) {
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(dp(1.5f));
+                p.setColor(tool == 0 ? cAccent : cText);
+                c.drawCircle(lastX, lastY, dp(brushDp), p);
+            }
+        }
+
+        private void drawKeys(Canvas c, boolean labels) {
+            Geo g = standard();
+            float ux = ux(), uy = uy(), y0 = TOP * uy, in = dp(2.5f);
             for (int i = 0; i < g.ids.size(); i++) {
                 float[] r = g.rects.get(i);
                 String id = g.ids.get(i);
                 rf.set(r[0] * ux + in, y0 + r[1] * uy + in, r[2] * ux - in, y0 + r[3] * uy - in);
                 boolean s = id.equals(sel);
-                p.setStyle(Paint.Style.STROKE);
-                p.setStrokeWidth(dp(s ? 2.5f : 1f) / z);
-                p.setColor(s ? cAccent : regions ? (dark ? 0x66FFFFFF : 0x55000000) : cLine);
-                if (one && !s) p.setColor(dark ? 0x40FFFFFF : 0x33000000);
-                c.drawRoundRect(rf, dp(6), dp(6), p);
+                if (!labels) {
+                    p.setStyle(Paint.Style.STROKE);
+                    p.setStrokeWidth(dp(s ? 2.1f : .85f) / zoom);
+                    p.setColor(s ? cAccent : withAlpha(cText, sel == null ? 94 : 53));
+                    c.drawRoundRect(rf, dp(6), dp(6), p);
+                    continue;
+                }
                 p.setStyle(Paint.Style.FILL);
-                p.setColor(cText);
-                p.setAlpha(one && !s ? 110 : regions ? 235 : 150);
+                p.setColor(withAlpha(cText, sel != null && !s ? 145 : 255));
                 if (EM.equals(id)) {
                     float half = Math.min(dp(11), Math.min(rf.width(), rf.height()) / 2f);
                     emoji.setBounds(Math.round(rf.centerX() - half), Math.round(rf.centerY() - half),
@@ -953,65 +1190,36 @@ public final class Calib {
                     emoji.draw(c);
                 } else {
                     String lb = shortLabel(id);
+                    p.setTypeface(keyTypeface);
                     p.setTextSize(dp(lb.length() > 2 ? 11 : 16));
                     p.setTextAlign(Paint.Align.CENTER);
                     c.drawText(lb, rf.centerX(), rf.centerY() - (p.descent() + p.ascent()) / 2f, p);
                 }
-                p.setAlpha(255);
-                if (regions && sel == null) {                       // 옮겨진 중심
-                    float[] q = map.get(id);
-                    if (q != null && (q[0] != 0 || q[1] != 0)) {
-                        p.setColor(cAccent);
-                        c.drawCircle((r[0] + r[2]) / 2f * ux + q[0] * ux, y0 + (r[1] + r[3]) / 2f * uy + q[1] * uy, dp(3), p);
-                    }
+            }
+        }
+
+        private void drawDots(Canvas c) {
+            if (dots == null) collectDots();
+            Geo g = standard();
+            float ux = ux(), uy = uy(), z = (float) Math.sqrt(zoom);
+            boolean overview = sel == null;
+            for (int pass = 0; pass < dots.size(); pass++) {
+                List<Sample> points = dots.get(pass);
+                if (points.isEmpty()) continue;
+                boolean normal = pass == 0, blue = pass == 2;
+                float radius = dp(overview || normal ? 3f : 2.7f) / z;
+                for (Sample point : points) {
+                    int i = g.indexOf(point.t);
+                    if (i < 0) continue;
+                    float[] r = g.rects.get(i);
+                    float x = ((r[0] + r[2]) / 2f + point.dx) * ux;
+                    float y = (TOP + (r[1] + r[3]) / 2f + point.dy) * uy;
+                    p.setStyle(blue ? Paint.Style.STROKE : Paint.Style.FILL);
+                    if (blue) p.setStrokeWidth(dp(1.4f) / z);
+                    if (normal) p.setColor(withAlpha(HIT_DOT, 72));
+                    else p.setColor(blue ? incomingDot(dark) : withAlpha(MISS_DOT, 94));
+                    c.drawCircle(x, y, radius, p);
                 }
-            }
-            if (!regions || (sel != null && !(editing && hideDots))) {
-                float rad = dp(sel != null ? 4f : 3f) / (float) Math.sqrt(z);
-                boolean faint = regions && editing;                 // 편집 중: 점을 흐리게 해서 범위 색이 보이게
-                for (int pass = 0; pass < 3; pass++) {              // 빈 동그라미, 초록, 빨강 순서로 (빨강이 맨 위)
-                    for (Sample s : samples) {
-                        boolean mine = sel == null || s.t.equals(sel);
-                        boolean into = sel != null && !s.t.equals(sel) && s.p.equals(sel);   // 다른 키를 누르려다 이 키가 눌림
-                        if (!mine && !into) continue;
-                        if (pass == 0 && !into) continue;
-                        if (pass == 1 && (into || !s.ok())) continue;
-                        if (pass == 2 && (into || s.ok())) continue;
-                        int i = g.indexOf(s.t);
-                        if (i < 0) continue;
-                        float[] r = g.rects.get(i);
-                        float x = ((r[0] + r[2]) / 2f + s.dx) * ux, y = y0 + ((r[1] + r[3]) / 2f + s.dy) * uy;
-                        if (into) {
-                            p.setStyle(Paint.Style.STROKE);
-                            p.setStrokeWidth(dp(1.5f) / z);
-                            p.setColor(incomingDot(dark));
-                            p.setAlpha(faint ? 110 : 150);
-                        } else {
-                            // 반투명: 같은 곳에 여러 번 찍힐수록 진해져서 자주 누른(틀린) 곳이 보인다
-                            p.setStyle(Paint.Style.FILL);
-                            int al = faint ? 0x30 : 0x48;
-                            p.setColor(s.ok() ? HIT_DOT : MISS_DOT);
-                            p.setAlpha(s.ok() ? al : al + 0x10);
-                        }
-                        c.drawCircle(x, y, rad, p);
-                    }
-                }
-            }
-            c.restore();
-            if (regions && zoom > 1.01f) {                          // 확대 배율 표시
-                p.setStyle(Paint.Style.FILL);
-                p.setTextSize(dp(11));
-                p.setTextAlign(Paint.Align.RIGHT);
-                p.setColor(cText);
-                p.setAlpha(170);
-                c.drawText(String.format(java.util.Locale.ROOT, "%.1f배", zoom), getWidth() - dp(6), dp(14), p);
-                p.setAlpha(255);
-            }
-            if (editing && stroking) {                              // 붓 크기 표시
-                p.setStyle(Paint.Style.STROKE);
-                p.setStrokeWidth(dp(1.5f));
-                p.setColor(tool == 0 ? cAccent : (dark ? Color.WHITE : Color.BLACK));
-                c.drawCircle(lastX, lastY, dp(brushDp), p);
             }
         }
 
@@ -1019,7 +1227,8 @@ public final class Calib {
         private void stamp(float sx, float sy) {
             int s = selIdx();
             if (s < 0) return;
-            ensureBase();
+            if (base == null) base = baseOwners(map, -1);
+            if (tool == 1 && baseEx == null) baseEx = baseOwners(map, s);
             float x = (sx + panX()) / zoom, y = (sy + panY()) / zoom, br = dp(brushDp) / zoom;   // 화면 → 그림 좌표
             float ux = ux(), uy = uy();
             float gx = x / ux, gy = y / uy - TOP, rx = br / ux, ry = br / uy;
@@ -1050,26 +1259,28 @@ public final class Calib {
                 switch (e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
-                        pushUndo();
+                        beforeStroke = paint.clone();
                         stroking = true;
                         stamp(x, y);
                         lastX = x; lastY = y;
-                        fillRaster();
-                        invalidate();
+                        refresh();
                         break;
                     case MotionEvent.ACTION_MOVE: {
                         float d = (float) Math.hypot(x - lastX, y - lastY), step = Math.max(1, dp(brushDp) / 3f);
                         int n = (int) Math.ceil(d / step);
                         for (int k = 1; k <= n; k++) stamp(lastX + (x - lastX) * k / n, lastY + (y - lastY) * k / n);
                         lastX = x; lastY = y;
-                        fillRaster();
-                        invalidate();
+                        refresh();
                         break;
                     }
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
                         stroking = false;
-                        savePaint(getContext());
+                        if (beforeStroke != null && !java.util.Arrays.equals(beforeStroke, paint)) {
+                            pushUndo(beforeStroke);
+                            savePaint(getContext());
+                        }
+                        beforeStroke = null;
                         invalidate();
                         if (onEdited != null) onEdited.run();
                         break;
@@ -1078,8 +1289,7 @@ public final class Calib {
             }
             if (e.getActionMasked() == MotionEvent.ACTION_UP && pick != null) {
                 Geo g = standard();
-                float z = regions ? zoom : 1f;
-                float ex = regions ? (e.getX() + panX()) / z : e.getX(), ey = regions ? (e.getY() + panY()) / z : e.getY();
+                float ex = (e.getX() + panX()) / zoom, ey = (e.getY() + panY()) / zoom;
                 float gx = ex / ux(), gy = (ey - TOP * uy()) / uy();
                 String hit = null;
                 for (int i = 0; i < g.ids.size(); i++) {

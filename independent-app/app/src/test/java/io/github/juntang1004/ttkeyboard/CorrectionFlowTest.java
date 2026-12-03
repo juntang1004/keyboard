@@ -227,6 +227,34 @@ public class CorrectionFlowTest {
         assertEquals(android.R.id.undo, contextAction);
     }
 
+    @Test public void toolbarUndoRestoresAnAutomaticCorrectionInOneTap() {
+        assertTrue(TypingOptions.addRule(service, "고ㅓ", "과").ok());
+        open(InputType.TYPE_CLASS_TEXT, 0, 0, 0);
+        type("ㄱㅗㅓ");
+        service.onKey("@space");
+        assertEquals("과 ", field.getText().toString());
+        assertTrue(panel.findViewWithTag("@undo").performClick());
+        assertEquals("고ㅓ ", field.getText().toString());
+        assertNotEquals(android.R.id.undo, contextAction);
+    }
+
+    @Test public void toolbarUndoRestoresEachRecentClipboardPasteOnOneTap() {
+        field.setText("앞");
+        open(InputType.TYPE_CLASS_TEXT, 0, 1, 1);
+        var clipboard = service.getSystemService(android.content.ClipboardManager.class);
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("sample", "다도도더"));
+        service.onStartInputView(service.getCurrentInputEditorInfo(), false);
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        service.onKey("@pasteclip");
+        service.onKey("@pasteclip");
+        assertEquals("앞다도도더다도도더", field.getText().toString());
+        assertTrue(panel.findViewWithTag("@undo").performClick());
+        assertEquals("앞다도도더", field.getText().toString());
+        assertTrue(panel.findViewWithTag("@undo").performClick());
+        assertEquals("앞", field.getText().toString());
+        assertNotEquals(android.R.id.undo, contextAction);
+    }
+
     @Test @Config(sdk = 35)
     public void floatingToolbarRequestKeepsTheExactSelectedCharacters() {
         field.setText("가나다라");
@@ -457,12 +485,31 @@ public class CorrectionFlowTest {
         assertEquals("베개", field.getText().toString());
     }
 
+    @Test public void loanwordSpellingRespectsItsOptOutAtTheWordBoundary() {
+        SpellBook.setAutomatic(service, true);
+        open(InputType.TYPE_CLASS_TEXT, 0);
+        type("ㅇㅠㅌㅜㅂㅡ");
+        service.onKey("@space");
+        assertEquals("유튜브 ", field.getText().toString());
+
+        type("ㅇㅠㅌㅡㅂㅜㅇㅔㅅㅓ");
+        service.onKey("@space");
+        assertEquals("유튜브 유튜브에서 ", field.getText().toString());
+
+        SpellBook.setEnabled(service, "유투브", false);
+        type("ㅇㅠㅌㅡㅂㅜ");
+        service.onKey("@space");
+        assertEquals("유튜브 유튜브에서 유트부 ", field.getText().toString());
+    }
+
     @Test public void doubleSpaceCancelsAutomaticSpellingAndKeepsOneSpace() {
         SpellBook.setAutomatic(service, true);
         open(InputType.TYPE_CLASS_TEXT, 0);
         type("ㅂㅐㄱㅔ");
         service.onKey("@space");
         assertEquals("베개 ", field.getText().toString());
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                .idleFor(java.time.Duration.ofMillis(1100));
         service.onKey("@space");
         assertEquals("배게 ", field.getText().toString());
         String ruleId = SpellBook.suggest(service, "배게").ruleIds.get(0);
@@ -477,11 +524,47 @@ public class CorrectionFlowTest {
         type("ㅂㅐㄱㅔ");
         service.onKey("@space");
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
-                .idleFor(java.time.Duration.ofMillis(600));
+                .idleFor(java.time.Duration.ofMillis(1201));
         service.onKey("@space");
         assertEquals("베개  ", field.getText().toString());
         String ruleId = SpellBook.suggest(service, "배게").ruleIds.get(0);
         assertEquals(0, SpellBook.stats(service, ruleId).undone);
+    }
+
+    @Test public void sentenceEndingSpellingAppliesAtPeriodAndEnter() {
+        SpellBook.setAutomatic(service, true);
+        field.setText("하면 ");
+        open(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE, 0, 3, 3);
+        type("ㅇㅏㄴㄷㅗㅣ");
+        assertEquals("하면 안되", field.getText().toString());
+        service.onKey(".");
+        assertEquals("하면 안 돼.", field.getText().toString());
+
+        field.setText("그렇게 하면 ");
+        open(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE, 0, 7, 7);
+        type("ㄷㅗㅣ");
+        service.onKey("@enter");
+        assertEquals("그렇게 하면 돼\n", field.getText().toString());
+    }
+
+    @Test public void sentenceEndingSpellingRespectsBoundariesAndSettings() {
+        open(InputType.TYPE_CLASS_TEXT, 0, 0, 0);
+        type("ㅇㅏㄴㄷㅗㅣ");
+        service.onKey("@space");
+        assertEquals("안되 ", field.getText().toString());
+
+        field.setText("쌀 한 ");
+        open(InputType.TYPE_CLASS_TEXT, 0, 4, 4);
+        type("ㄷㅗㅣ");
+        service.onKey(".");
+        assertEquals("쌀 한 되.", field.getText().toString());
+
+        SpellBook.setEnabled(service, "문장끝.되", false);
+        field.setText("");
+        open(InputType.TYPE_CLASS_TEXT, 0, 0, 0);
+        type("ㅇㅏㄴㄷㅗㅣ");
+        service.onKey(".");
+        assertEquals("안되.", field.getText().toString());
     }
 
     @Test public void typoRuleWinsWhenSpellingMatchesSameWord() {

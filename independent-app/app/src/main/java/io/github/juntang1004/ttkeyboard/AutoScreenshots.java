@@ -75,7 +75,7 @@ public final class AutoScreenshots extends JobService {
         // Older builds also wrote false after a denied permission request. If access is
         // already granted, preserve an ambiguous old false until the user chooses inclusion.
         if (configured && !wasOn && granted) e.putBoolean("legacy_opt_out", true);
-        if (!wasOn || !granted || !ImageClipboardSettings.enabled(c)) {
+        if (!wasOn || !granted || !old.getBoolean("enabled", false)) {
             e.remove("since").remove("checked").remove("seen");
         }
         e.apply();
@@ -272,10 +272,6 @@ public final class AutoScreenshots extends JobService {
     }
 
     public static final class PermissionActivity extends Activity {
-        static void requestIfNew(Activity owner) {
-            if (!hasPhotoAccess(owner) && !prefs(owner).getBoolean("photo_requested", false)) request(owner);
-        }
-
         static void request(Context owner) {
             Intent request = new Intent(owner, PermissionActivity.class);
             if (!(owner instanceof Activity)) request.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

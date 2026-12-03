@@ -25,5 +25,5 @@ final class TouchLearning {
         Calib.resetParams(c);
     }
 
-    static int sampleCount(Context c) { Calib.load(c); return Calib.samples.size(); }
+    static int sampleCount(Context c) { return TouchHistory.size(c); }
 }

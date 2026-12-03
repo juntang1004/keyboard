@@ -52,7 +52,7 @@ public class SpellCatalogTest {
     @Test
     public void bundledCatalogHasEveryRuleWithUniqueIds() throws IOException {
         SpellCatalog catalog = bundled();
-        assertEquals(363, catalog.rules().size());
+        assertEquals(429, catalog.rules().size());
         Set<String> ids = new HashSet<>();
         for (SpellCatalog.Rule rule : catalog.rules()) {
             assertTrue(rule.id, ids.add(rule.id));
@@ -63,13 +63,48 @@ public class SpellCatalogTest {
     }
 
     @Test
+    public void spacingCatalogMatchesCompleteFormsAndLeavesComparativeEndings() throws IOException {
+        SpellCatalog catalog = bundled();
+        assertEquals("할 수 있다", fix(catalog, "할수있다"));
+        assertEquals("먹을 수 없어", fix(catalog, "먹을수없어"));
+        assertEquals("갈 때", fix(catalog, "갈때"));
+        assertEquals("할 것 같아요", fix(catalog, "할것같아요"));
+        assertNull(fix(catalog, "할수록"));
+        assertNull(fix(catalog, "먹을수록"));
+        assertNull(fix(catalog, "외않된데"));
+    }
+
+    @Test
+    public void loanwordsUseOneTargetAndPreferKoreanServiceTerms() throws IOException {
+        SpellCatalog catalog = bundled();
+        Set<String> targets = new HashSet<>();
+        for (SpellCatalog.Rule rule : catalog.rules()) {
+            if (!"외래어".equals(rule.category)) continue;
+            String target = rule.rights.get(0);
+            for (String right : rule.rights) assertEquals(target, right);
+            targets.add(target);
+        }
+        assertEquals(123, targets.size());
+        assertEquals("#해시태그", fix(catalog, "#헤시테그"));
+        assertEquals("데스크탑으로", fix(catalog, "데스크톱으로"));
+        assertEquals("랩탑을", fix(catalog, "랩톱을"));
+        assertEquals("썸네일로", fix(catalog, "섬네일로"));
+        assertEquals("포토샵에서", fix(catalog, "포토숍에서"));
+        assertEquals("컨퍼런스에", fix(catalog, "콘퍼런스에"));
+        assertNull(fix(catalog, "돈카츠"));
+        assertNull(catalog.match("후라이팬", id -> !id.equals("외래어.프라이팬")));
+        assertEquals("계란프라이", fix(catalog, "계란후라이"));
+    }
+
+    @Test
     public void everyBundledWrongFormIsCorrected() throws IOException {
         SpellCatalog catalog = bundled();
         List<String> failures = new ArrayList<>();
         for (SpellCatalog.Rule rule : catalog.rules()) {
             for (int i = 0; i < rule.wrongs.size(); i++) {
                 String wrong = rule.wrongs.get(i), right = rule.rights.get(i);
-                if (!right.equals(fix(catalog, wrong))) failures.add(rule.id + ": " + wrong + " -> " + fix(catalog, wrong));
+                SpellCatalog.Result match = rule.mode == 'q' ? catalog.matchSentenceEnd(wrong, ALL) : catalog.match(wrong, ALL);
+                if (match == null || !right.equals(match.replacement)) failures.add(rule.id + ": " + wrong);
             }
         }
         assertTrue(failures.toString(), failures.isEmpty());
@@ -95,6 +130,8 @@ public class SpellCatalogTest {
         SpellCatalog catalog = bundled();
         // s: substring anywhere
         assertEquals("안됐다", fix(catalog, "안됬다"));
+        assertEquals("인정됨", fix(catalog, "인정됌"));
+        assertEquals("되던", fix(catalog, "돼던"));
         // e: word ending only
         assertEquals("안돼요", fix(catalog, "안되요"));
         assertNull(fix(catalog, "되요가"));
@@ -115,6 +152,16 @@ public class SpellCatalogTest {
         assertNull(fix(catalog, "로보트와같은"));
         // punctuation around the word is preserved
         assertEquals("\"됐다!\"", fix(catalog, "\"됬다!\""));
+    }
+
+    @Test public void sentenceEndingRulesMatchOnlyTheLongestCompleteEnding() throws IOException {
+        SpellCatalog catalog = bundled();
+        assertNull(fix(catalog, "안되"));
+        assertEquals("하면 안 돼", catalog.matchSentenceEnd("그렇게 하면 안되", ALL).replacement);
+        assertEquals("돼", catalog.matchSentenceEnd("이제 해도 되", ALL).replacement);
+        assertNull(catalog.matchSentenceEnd("처리되", ALL));
+        assertNull(catalog.matchSentenceEnd("안되면", ALL));
+        assertNull(catalog.matchSentenceEnd("안되", id -> false));
     }
 
     @Test
@@ -142,7 +189,7 @@ public class SpellCatalogTest {
     public void parsingSkipsMalformedRowsAndDuplicates() {
         SpellCatalog c = of("﻿a\tA\ts\tab=cd\t일반\n"
                 + "# comment\n\n"
-                + "b\tB\tq\tx=y\t일반\n"          // unknown mode
+                + "b\tB\tz\tx=y\t일반\n"          // unknown mode
                 + "c\tC\ts\tnoequals\t일반\n"     // no pair
                 + "a\tdup\ts\tzz=yy\t일반\n"      // duplicate id
                 + "d\t\tx\t같=같|틀=맞\t\n"       // identity pair dropped, empty display/category

@@ -14,6 +14,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.function.LongSupplier;
+import java.util.regex.Pattern;
 
 /**
  * Bundled offline Korean spelling catalog ({@code assets/spell.tsv}) with per-rule switches and local usage counts.
@@ -25,6 +26,8 @@ public final class SpellBook {
     private static final String ACTIVE = "active";
     private static final String OFF = "off.", AUTO = "auto.", ACCEPTED = "acc.", UNDONE = "undo.", LAST = "last.";
     private static final String MONTH = "m.", DAYS = "day.";
+    private static final Pattern DOE_MEASURE = Pattern.compile(
+            "(?:^|\\s)(?:\\d+(?:[.,]\\d+)?|한|두|세|네|서|너|석|넉|몇|반|열|스무|다섯|여섯|일곱|여덟|아홉)\\s+되$");
     /** Length of the per-rule daily history. */
     public static final int HISTORY_DAYS = 30;
 
@@ -135,6 +138,7 @@ public final class SpellBook {
                 } catch (IOException e) {
                     loaded = SpellCatalog.EMPTY;
                 }
+                migrateShipGroup(context);
                 useCatalog(loaded);
             }
             return catalog;
@@ -158,6 +162,24 @@ public final class SpellBook {
 
     private static SharedPreferences prefs(Context context) {
         return context.getApplicationContext().getSharedPreferences(FILE, Context.MODE_PRIVATE);
+    }
+
+    private static void migrateShipGroup(Context context) {
+        SharedPreferences p = prefs(context);
+        String marker = "split_ship_group";
+        if (p.getBoolean(marker, false)) return;
+
+        // The original family ID stays with 리더십. Carry its switch over to the new items once.
+        String legacy = "{리더|파트너|멤버|스폰서|인턴|챔피언}쉽";
+        SharedPreferences.Editor edit = p.edit().putBoolean(marker, true);
+        if (p.getBoolean(OFF + legacy, false)) {
+            boolean autoDisabled = p.getBoolean(AUTO + legacy, false);
+            for (String id : new String[]{"파트너쉽", "멤버쉽", "스폰서쉽", "인턴쉽", "챔피언쉽"}) {
+                edit.putBoolean(OFF + id, true);
+                if (autoDisabled) edit.putBoolean(AUTO + id, true);
+            }
+        }
+        edit.apply();
     }
 
     public static boolean active(Context context) {
@@ -186,9 +208,15 @@ public final class SpellBook {
 
     /** Turning a rule on also clears its automatic-disable mark. */
     public static void setEnabled(Context context, String id, boolean enabled) {
+        setEnabled(context, Collections.singletonList(id), enabled);
+    }
+
+    static void setEnabled(Context context, List<String> ids, boolean enabled) {
         SharedPreferences.Editor edit = prefs(context).edit();
-        if (enabled) edit.remove(OFF + id).remove(AUTO + id);
-        else edit.putBoolean(OFF + id, true);
+        for (String id : ids) {
+            if (enabled) edit.remove(OFF + id).remove(AUTO + id);
+            else edit.putBoolean(OFF + id, true);
+        }
         edit.apply();
     }
 
@@ -268,6 +296,14 @@ public final class SpellBook {
         SharedPreferences p = prefs(context);
         SpellCatalog.Result r = catalog(context).match(word, id -> !p.getBoolean(OFF + id, false));
         return r == null ? null : new Match(r.original, r.replacement, r.ruleIds);
+    }
+
+    static Match suggestSentenceEnd(Context context, String text) {
+        if (!active(context)) return null;
+        SharedPreferences p = prefs(context);
+        SpellCatalog.Result result = catalog(context).matchSentenceEnd(text, id -> !p.getBoolean(OFF + id, false));
+        if (result == null || ("되".equals(result.original) && DOE_MEASURE.matcher(text).find())) return null;
+        return new Match(result.original, result.replacement, result.ruleIds);
     }
 
     public static void accepted(Context context, Match match) {

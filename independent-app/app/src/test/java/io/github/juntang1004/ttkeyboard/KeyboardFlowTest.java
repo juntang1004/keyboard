@@ -5,6 +5,8 @@ import static org.junit.Assert.*;
 import android.app.AlertDialog;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.Context;
+import android.content.res.Configuration;
 import android.content.res.TypedArray;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -33,6 +35,7 @@ import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.LinearLayout;
 
 import org.junit.Assume;
 import org.junit.Test;
@@ -98,6 +101,140 @@ public class KeyboardFlowTest {
     }
 
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void numberHeightPickerOnlyShrinksDigitsAndKeepsFoldEdgesAligned() throws IOException {
+        SettingsActivity settings = Robolectric.buildActivity(SettingsActivity.class).setup().get();
+        Switch numbers = settings.findViewById(R.id.tt_number_switch);
+        Switch height = settings.findViewById(R.id.tt_number_height_switch);
+        View picker = (View) height.getParent();
+        View low = settings.findViewById(R.id.tt_number_height_low);
+        View high = settings.findViewById(R.id.tt_number_height_high);
+        assertEquals(View.GONE, picker.getVisibility());
+        numbers.performClick();
+        assertEquals(View.VISIBLE, picker.getVisibility());
+        assertTrue(high.isSelected());
+        assertSame(numbers.getParent(), picker.getParent());
+        assertSame(((View) numbers.getParent()).getParent(),
+                ((View) settings.findViewById(R.id.tt_sound_switch).getParent()).getParent());
+        measureExactly(settings.findViewById(android.R.id.content), 360, 740);
+        assertEquals(numbers.getTop() + numbers.getHeight() / 2,
+                picker.getTop() + height.getTop() + height.getHeight() / 2);
+        assertTrue(low.getWidth() > 0 && high.getWidth() > 0);
+        assertTrue(low.getRight() <= height.getLeft() && height.getRight() <= high.getLeft());
+        KeyboardPanel folded = new KeyboardPanel(settings, key -> {});
+        folded.show(EditorPolicy.Page.KOREAN, false, false, "엔터", false);
+        measurePanel(folded, 360, 740);
+        int digits = visibleKey(folded, "1").getHeight();
+        int letters = visibleKey(folded, "ㅂ").getHeight();
+        int left = visibleKey(folded, "1").getLeft();
+        int right = folded.getWidth() - visibleKey(folded, "0").getRight();
+        assertTrue(low.performClick());
+        assertTrue(low.isSelected());
+        assertFalse(KeyboardOptions.tallNumberRow(settings));
+        folded.show(EditorPolicy.Page.KOREAN, false, false, "엔터", false);
+        measurePanel(folded, 360, 740);
+        assertTrue(visibleKey(folded, "1").getHeight() < digits);
+        assertEquals(letters, visibleKey(folded, "ㅂ").getHeight());
+        String export = System.getenv("TT_KEYBOARD_PREVIEW_DIR");
+        if (export != null && !export.isEmpty()) {
+            Path previews = Files.createDirectories(Paths.get(export));
+            View page = settings.findViewById(android.R.id.content);
+            measureExactly(page, 360, 740);
+            numbers.jumpDrawablesToCurrentState();
+            height.jumpDrawablesToCurrentState();
+            writeSettingsSection(previews, "settings-number-row-height.png", page, height);
+            writePng(previews, "keyboard-folded-low-numbers.png", folded);
+        }
+        numbers.performClick();
+        assertEquals(View.GONE, picker.getVisibility());
+        numbers.performClick();
+        assertTrue(low.isSelected());
+        height.performClick();
+        assertTrue(high.isSelected());
+
+        Configuration large = new Configuration(settings.getResources().getConfiguration());
+        large.screenWidthDp = 720;
+        Context unfoldedContext = settings.createConfigurationContext(large);
+        KeyboardPanel unfolded = new KeyboardPanel(unfoldedContext, key -> {});
+        unfolded.show(EditorPolicy.Page.KOREAN, false, false, "엔터", false);
+        measurePanel(unfolded, 720, 740);
+        assertTrue(unfolded.splitKeyLayout());
+        View first = visibleKey(unfolded, "1");
+        View last = visibleKey(unfolded, "0");
+        View digitRow = (View) first.getParent();
+        assertEquals(0, digitRow.getPaddingLeft());
+        assertEquals(0, digitRow.getPaddingRight());
+        assertEquals(left, first.getLeft());
+        // Fractional key weights can leave the last key one display pixel short.
+        assertTrue("right edge at " + last.getRight(),
+                Math.abs(right - (unfolded.getWidth() - last.getRight())) <= 1);
+        assertTrue(visibleKey(unfolded, "6").getLeft() > visibleKey(unfolded, "5").getRight());
+        if (export != null && !export.isEmpty()) writePng(Paths.get(export), "keyboard-unfolded-high-numbers.png", unfolded);
+    }
+
+    @Test public void emojiKeepsTheKeyboardHeightWithEveryNumberRowMode() {
+        SettingsActivity settings = Robolectric.buildActivity(SettingsActivity.class).setup().get();
+        for (int[] display : new int[][]{{360, 740}, {690, 820}, {740, 360}}) {
+            Configuration config = new Configuration(settings.getResources().getConfiguration());
+            config.screenWidthDp = display[0];
+            config.screenHeightDp = display[1];
+            config.orientation = display[0] > display[1]
+                    ? Configuration.ORIENTATION_LANDSCAPE : Configuration.ORIENTATION_PORTRAIT;
+            var context = settings.createConfigurationContext(config);
+            KeyboardPanel panel = new KeyboardPanel(context, key -> {});
+            for (int mode = 0; mode < 3; mode++) {
+                KeyboardOptions.setNumberRow(context, mode != 0);
+                KeyboardOptions.setTallNumberRow(context, mode == 2);
+                panel.show(EditorPolicy.Page.KOREAN, false, false, "엔터", false);
+                measurePanel(panel, display[0], display[1]);
+                int textHeight = panel.getMeasuredHeight();
+                assertTrue(textHeight > 0);
+                panel.show(EditorPolicy.Page.EMOJI, false, false, "엔터", false);
+                measurePanel(panel, display[0], display[1]);
+                assertEquals(textHeight, panel.getMeasuredHeight());
+                panel.show(EditorPolicy.Page.KOREAN, false, false, "엔터", false);
+                measurePanel(panel, display[0], display[1]);
+                assertEquals(textHeight, panel.getMeasuredHeight());
+            }
+        }
+    }
+
+    @Test public void alternateHintsSettingChangesTheCornerLabelOnBothAlphabets() {
+        SettingsActivity settings = Robolectric.buildActivity(SettingsActivity.class).setup().get();
+        Switch hints = settings.findViewById(R.id.tt_alternate_hints_switch);
+        assertTrue(hints.isChecked());
+        assertSame(((View) hints.getParent()).getParent(),
+                ((View) settings.findViewById(R.id.tt_number_switch).getParent()).getParent());
+        ArrayList<String> commands = new ArrayList<>();
+        KeyboardPanel panel = new KeyboardPanel(settings, commands::add);
+        panel.setPrivateField(false);
+        for (boolean visible : new boolean[]{true, false, true}) {
+            if (hints.isChecked() != visible) hints.performClick();
+            assertEquals(visible, hints.isChecked());
+            assertEquals(visible, KeyboardOptions.alternateHints(settings));
+            for (EditorPolicy.Page page : new EditorPolicy.Page[]{EditorPolicy.Page.KOREAN, EditorPolicy.Page.ENGLISH}) {
+                panel.show(page, false, false, "엔터", false);
+                View key = findKey(panel, page == EditorPolicy.Page.KOREAN ? "ㅂ" : "q");
+                View period = findKey(panel, ".");
+                assertEquals(visible ? "%" : "", org.robolectric.util.ReflectionHelpers.getField(key, "cornerHint"));
+                assertEquals(visible ? "," : "", org.robolectric.util.ReflectionHelpers.getField(period, "cornerHint"));
+                if (visible) {
+                    android.graphics.Paint paint = org.robolectric.util.ReflectionHelpers.getField(key, "hint");
+                    assertEquals(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+                            12, settings.getResources().getDisplayMetrics()), paint.getTextSize(), 0.01f);
+                }
+                assertTrue(key.performAccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, null));
+                assertEquals(page == EditorPolicy.Page.KOREAN ? "ㅃ" : "%", commands.get(commands.size() - 1));
+            }
+        }
+    }
+
+    private static View visibleKey(KeyboardPanel panel, String tag) {
+        View key = panel.findViewWithTag(tag);
+        assertNotNull(tag, key);
+        return key;
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
     public void panelClicksComposeIntoTheActivitiesRealInputConnection() {
         ActivityController<SettingsActivity> activity = Robolectric.buildActivity(SettingsActivity.class).setup();
         View page = activity.get().findViewById(android.R.id.content);
@@ -147,6 +284,12 @@ public class KeyboardFlowTest {
         press(panel, "기호 페이지 전환");
         press(panel, "이모지 자판");
         measurePanel(panel, 360, 740);
+        View close = findKey(panel, "이모지 닫기");
+        assertNotNull(close);
+        android.graphics.drawable.RippleDrawable closeBackground =
+                (android.graphics.drawable.RippleDrawable) close.getBackground();
+        assertEquals(0xff5342be, ((android.graphics.drawable.GradientDrawable) closeBackground.getDrawable(0))
+                .getColor().getDefaultColor());
         GridView emoji = findGrid(panel);
         assertNotNull(emoji);
         assertEquals("😀", emoji.getItemAtPosition(0));
@@ -360,7 +503,92 @@ public class KeyboardFlowTest {
         activity.pause().stop().destroy();
     }
 
+    @Test public void alternateSymbolsShareTheSelectionHintSurfaceAndHaveLargerTargets() {
+        ActivityController<SettingsActivity> activity = Robolectric.buildActivity(SettingsActivity.class).setup();
+        try {
+            KeyboardPanel panel = new KeyboardPanel(activity.get(), key -> {});
+            activity.get().setContentView(panel);
+            panel.setPrivateField(false);
+            panel.show(EditorPolicy.Page.KOREAN, false, false, "↵", false);
+            measureExactly(activity.get().findViewById(android.R.id.content), 360, 740);
+            AlternateKeys alternates = org.robolectric.util.ReflectionHelpers.getField(panel, "alternateKeys");
+            panel.showSelectionHint(findKey(panel, "쌍자음 전환, 꺼짐"));
+            android.widget.PopupWindow hint = org.robolectric.util.ReflectionHelpers.getField(alternates, "popup");
+            int hintColor = ((android.graphics.drawable.GradientDrawable) hint.getBackground()).getColor().getDefaultColor();
+            View letter = findKey(panel, "ㅊ");
+            assertTrue(panel.openAlternates(letter, letter.getWidth() / 2f));
+            android.widget.PopupWindow popup = org.robolectric.util.ReflectionHelpers.getField(alternates, "popup");
+            assertEquals(hint.getElevation(), popup.getElevation(), 0);
+            assertTrue(popup.getElevation() > 0);
+            assertTrue(popup.getWidth() > 2 * letter.getWidth());
+            assertTrue(popup.getHeight() > letter.getHeight());
+            LinearLayout options = (LinearLayout) popup.getContentView();
+            assertEquals("~", ((TextView) options.getChildAt(0)).getText().toString());
+            assertEquals("`", ((TextView) options.getChildAt(1)).getText().toString());
+            var inactive = (android.graphics.drawable.GradientDrawable) options.getChildAt(1).getBackground();
+            assertEquals(hintColor, inactive.getColor().getDefaultColor());
+            panel.closeAlternates(false);
+        } finally {
+            activity.pause().stop().destroy();
+        }
+    }
+
+    @Test @LooperMode(LooperMode.Mode.PAUSED)
+    public void immediatelyTypingAfterShiftAndStationaryShiftChordsKeepTheLetters() {
+        try (ActivityController<SettingsActivity> activity = Robolectric.buildActivity(SettingsActivity.class).setup()) {
+            ArrayList<String> typed = new ArrayList<>();
+            KeyboardPanel[] holder = new KeyboardPanel[1];
+            KeyboardPanel panel = new KeyboardPanel(activity.get(), key -> {
+                if ("@shift".equals(key)) holder[0].show(EditorPolicy.Page.KOREAN, true, false, "↵", false);
+                else if (!key.startsWith("@")) {
+                    typed.add(key);
+                    holder[0].show(EditorPolicy.Page.KOREAN, false, false, "↵", false);
+                }
+            });
+            holder[0] = panel;
+            activity.get().setContentView(panel);
+            panel.setPrivateField(false);
+            panel.show(EditorPolicy.Page.KOREAN, false, false, "↵", false);
+            measureExactly(activity.get().findViewById(android.R.id.content), 360, 740);
+            Rect shift = keyBounds(panel, "쌍자음 전환, 꺼짐");
+            Rect b = keyBounds(panel, "ㅂ"), a = keyBounds(panel, "ㅏ");
+            long down = SystemClock.uptimeMillis();
+            swipeEvent(panel, down, MotionEvent.ACTION_DOWN, shift.exactCenterY(), shift.exactCenterX());
+            swipeEvent(panel, down, MotionEvent.ACTION_UP, shift.exactCenterY(), shift.exactCenterX());
+            swipeEvent(panel, down, MotionEvent.ACTION_DOWN, b.exactCenterY(), b.exactCenterX());
+            swipeEvent(panel, down, MotionEvent.ACTION_UP, b.exactCenterY(), b.exactCenterX());
+            swipeEvent(panel, down, MotionEvent.ACTION_DOWN, a.exactCenterY(), a.exactCenterX());
+            swipeEvent(panel, down, MotionEvent.ACTION_UP, a.exactCenterY(), a.exactCenterX());
+            assertEquals(java.util.List.of("ㅃ", "ㅏ"), typed);
+
+            down = SystemClock.uptimeMillis();
+            swipeEvent(panel, down, MotionEvent.ACTION_DOWN, shift.exactCenterY(), shift.exactCenterX());
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(TouchPointers.popupHoldDelayMillis() + 1, TimeUnit.MILLISECONDS);
+            int second = 1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT;
+            float[] ys = {shift.exactCenterY(), b.exactCenterY()}, xs = {shift.exactCenterX(), b.exactCenterX()};
+            touchEvent(panel, down, MotionEvent.ACTION_POINTER_DOWN | second, ys, xs);
+            touchEvent(panel, down, MotionEvent.ACTION_POINTER_UP | second, ys, xs);
+            swipeEvent(panel, down, MotionEvent.ACTION_UP, shift.exactCenterY(), shift.exactCenterX());
+            assertEquals(java.util.List.of("ㅃ", "ㅏ", "ㅃ"), typed);
+        }
+    }
+
+    private static Rect keyBounds(KeyboardPanel panel, String label) {
+        View key = findKey(panel, label);
+        assertNotNull(label, key);
+        Rect bounds = new Rect();
+        key.getDrawingRect(bounds);
+        panel.offsetDescendantRectToMyCoords(key, bounds);
+        return bounds;
+    }
+
     private static void swipeEvent(View target, long time, int action, float y, float... positions) {
+        float[] ys = new float[positions.length];
+        java.util.Arrays.fill(ys, y);
+        touchEvent(target, time, action, ys, positions);
+    }
+
+    private static void touchEvent(View target, long time, int action, float[] ys, float[] positions) {
         MotionEvent.PointerProperties[] properties = new MotionEvent.PointerProperties[positions.length];
         MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[positions.length];
         for (int i = 0; i < positions.length; i++) {
@@ -369,7 +597,7 @@ public class KeyboardFlowTest {
             properties[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
             coords[i] = new MotionEvent.PointerCoords();
             coords[i].x = positions[i];
-            coords[i].y = y;
+            coords[i].y = ys[i];
         }
         MotionEvent event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action, positions.length,
                 properties, coords, 0, 0, 1, 1, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0);
@@ -449,7 +677,14 @@ public class KeyboardFlowTest {
         Path dir = previewDirectory();
         SettingsActivity settings = Robolectric.buildActivity(SettingsActivity.class).setup().get();
         View page = settings.findViewById(android.R.id.content);
+        Switch numbers = settings.findViewById(R.id.tt_number_switch);
+        Switch sound = settings.findViewById(R.id.tt_sound_switch);
+        numbers.setChecked(true);
+        sound.setChecked(false);
+        numbers.jumpDrawablesToCurrentState();
+        sound.jumpDrawablesToCurrentState();
         measureExactly(page, 1080, 2153);
+        writeSettingsSection(dir, "settings-appearance.png", page, settings.findViewById(R.id.tt_height_slider));
         writeSettingsSection(dir, "settings-feedback.png", page, settings.findViewById(R.id.tt_vibration_strength_slider));
         writeSettingsSection(dir, "settings-correction-entry.png", page, settings.findViewById(R.id.tt_correction_entry));
     }
@@ -459,8 +694,7 @@ public class KeyboardFlowTest {
     public void exportTouchCalibrationPracticeWhenRequested() throws IOException {
         Path dir = previewDirectory();
         try (ActivityController<SettingsActivity> settings = Robolectric.buildActivity(SettingsActivity.class).setup()) {
-            assertTrue(settings.get().findViewById(R.id.tt_touch_calibrate_button).performClick());
-            Intent launch = Shadows.shadowOf(settings.get()).getNextStartedActivity();
+            Intent launch = SettingsUi.intent(settings.get(), "calib");
             assertNotNull(launch);
             assertEquals(TouchCalibrationActivity.class.getName(), launch.getComponent().getClassName());
             try (ActivityController<TouchCalibrationActivity> training =
@@ -477,6 +711,7 @@ public class KeyboardFlowTest {
                 measureExactly(screen, 1080, 2153);
                 writePng(dir, "touch-calibration-home.png", screen);
                 SettingsTestViews.click(training.get(), "따라 쓰기로 학습");
+                settleCalibrationPreview(screen);
                 measureExactly(screen, 1080, 2153);
                 ArrayList<View> matches = new ArrayList<>();
                 screen.findViewsWithText(matches, Calib.SENTENCES[0], View.FIND_VIEWS_WITH_TEXT);
@@ -492,16 +727,25 @@ public class KeyboardFlowTest {
                 settleCalibrationPreview(screen);
                 measureExactly(screen, 1080, 2153);
                 writePng(dir, "touch-calibration-results.png", screen);
-                calibrationClick(screen, "터치 범위 상세 설정");
-                settleCalibrationPreview(screen);
-                measureExactly(screen, 1080, 2153);
-                writePng(dir, "touch-calibration-detail.png", screen);
-                Calib.MapView map = (Calib.MapView) SettingsTestViews.find(training.get(), "키 인식 범위 지도");
+                Calib.MapView map = (Calib.MapView) SettingsTestViews.find(training.get(), "터치 기록 지도");
                 assertNotNull(map);
-                map.pick.on(Calib.SP);
+                map.pick.on("ㅈ");
                 Shadows.shadowOf(Looper.getMainLooper()).idle();
                 measureExactly(screen, 1080, 2153);
                 writePng(dir, "touch-calibration-selected.png", screen);
+                SettingsTestViews.click(training.get(), "ㅈ 키 추천 범위 미리보기");
+                AlertDialog recommendation = ShadowAlertDialog.getLatestAlertDialog();
+                View comparisonMap = SettingsTestViews.find(recommendation.getWindow().getDecorView(),
+                        view -> "추천 범위 미리보기".equals(view.getContentDescription()));
+                assertNotNull(comparisonMap);
+                comparisonMap.measure(View.MeasureSpec.makeMeasureSpec(860, View.MeasureSpec.EXACTLY), 0);
+                comparisonMap.layout(0, 0, comparisonMap.getMeasuredWidth(), comparisonMap.getMeasuredHeight());
+                writePng(dir, "touch-calibration-recommendation.png", comparisonMap);
+                recommendation.dismiss();
+                SettingsTestViews.click(training.get(), "ㅈ 키 범위 직접 그리기");
+                settleCalibrationPreview(screen);
+                measureExactly(screen, 1080, 2153);
+                writePng(dir, "touch-calibration-detail.png", screen);
             }
         }
     }
@@ -529,6 +773,7 @@ public class KeyboardFlowTest {
 
     private static void seedCalibrationDemo(Activity activity) {
         TouchLearning.setEnabled(activity, true);
+        java.util.Random random = new java.util.Random(15);
         for (int key = 0; key < 26; key++) {
             android.graphics.RectF cell = TouchGeometry.bounds(key);
             for (int sample = 0; sample < 6; sample++) {
@@ -539,6 +784,17 @@ public class KeyboardFlowTest {
                 TouchHistory.Source source = TouchHistory.Source.values()[(key + sample) % 3];
                 assertTrue(TouchHistory.record(activity, EditorPolicy.Page.KOREAN, false, key, actual, x, y, source));
             }
+            String id = TouchGeometry.calibId(key);
+            for (int i = 0; i < 30 + (key * 17) % 49; i++) {
+                float x = (float) (((key % 3) - 1) * .12 + .12 * random.nextGaussian());
+                float y = (float) (.18 + .14 * random.nextGaussian());
+                Calib.addSample(activity, new Calib.Sample(id, id, x, y, 'N'));
+            }
+        }
+        for (int i = 0; i < 420; i++) {
+            float x = (float) (1.5 + .21 * random.nextGaussian());
+            float y = (float) (-.13 + .15 * random.nextGaussian());
+            Calib.addSample(activity, new Calib.Sample(Calib.SP, Calib.SP, x, y, 'N'));
         }
     }
 

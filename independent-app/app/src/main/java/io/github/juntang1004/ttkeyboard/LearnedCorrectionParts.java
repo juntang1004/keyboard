@@ -8,6 +8,27 @@ import java.util.List;
 final class LearnedCorrectionParts {
     private LearnedCorrectionParts() {}
 
+    static List<String[]> candidates(String from, String to) {
+        int start = 0, oldEnd = from.length(), newEnd = to.length();
+        while (start < oldEnd && start < newEnd && sharedJamo(from.charAt(start), to.charAt(start))) start++;
+        while (oldEnd > start && newEnd > start && sharedJamo(from.charAt(oldEnd - 1), to.charAt(newEnd - 1))) {
+            oldEnd--;
+            newEnd--;
+        }
+        from = from.substring(start, oldEnd);
+        to = to.substring(start, newEnd);
+        if (to.indexOf(' ') >= 0 && bottomKeyCorrection(from, to))
+            return Collections.singletonList(new String[]{from, to});
+        List<String[]> parts = split(from, to);
+        if (parts.size() == 1 && from.length() <= 3 && to.length() <= 3 && to.indexOf(' ') < 0)
+            return Collections.singletonList(new String[]{from, to});
+        return parts;
+    }
+
+    private static boolean sharedJamo(char from, char to) {
+        return from == to && from >= 'ㄱ' && from <= 'ㅣ';
+    }
+
     static List<String[]> split(String from, String to) {
         if (from.equals(to)) return Collections.emptyList();
         int n = from.length(), m = to.length();
@@ -35,11 +56,11 @@ final class LearnedCorrectionParts {
             int left = k == 0 ? 0 : spans.get(k - 1)[1];
             int right = k + 1 == spans.size() ? n : spans.get(k + 1)[0];
             int a = span[0], b = span[1], c = span[2], d = span[3];
-            // Keep one unchanged syllable where an isolated change is too short to register.
+            // Prefer the following syllable for a single changed onset or vowel.
             while ((b - a < 2 || d == c || TypingOptions.jamoOnly(from.substring(a, b)))
                     && (a > left || b < right)) {
-                if (a > left) { a--; c--; }
-                else { b++; d++; }
+                if (b < right) { b++; d++; }
+                else { a--; c--; }
             }
             pairs.add(new String[]{from.substring(a, b), to.substring(c, d)});
         }

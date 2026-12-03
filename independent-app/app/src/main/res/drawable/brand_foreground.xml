@@ -5,5 +5,4 @@
             android:antialias="true"
             android:filter="true" />
     </item>
-    <item android:drawable="@drawable/brand_glyphs" />
 </layer-list>

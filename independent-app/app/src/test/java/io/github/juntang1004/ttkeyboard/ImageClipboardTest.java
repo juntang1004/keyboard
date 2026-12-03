@@ -94,7 +94,7 @@ public class ImageClipboardTest {
     }
 
     @After public void stopObservers() throws Exception {
-        ImageClipboardSettings.setEnabled(app, false);
+        ImageClipboardSettings.setEditorBlocked(app, true);
         try {
             // A callback queued before teardown can otherwise query the next test's provider.
             advanceScreenshotScanner(200);
@@ -106,7 +106,7 @@ public class ImageClipboardTest {
     // ------------------------------------------------------------------ unified list
 
     @Test public void imageCardEditsOriginalInFullScreenAndSavesSeparatePng() throws Exception {
-        ImageClipboardSettings.setEnabled(app, true);
+        AutoScreenshots.refresh(app);
         assertTrue(MixedClips.importScreenshot(app, syntheticCard("일정", "샘플", 0xffdcebf3),
                 3_000, () -> true));
         MixedClips.Item original = MixedClips.items(app).get(0);
@@ -293,7 +293,7 @@ public class ImageClipboardTest {
 
     @Test @Config(sdk = 28, qualifiers = "ko-rKR-w411dp-port-420dpi")
     public void textNoteHiddenScreenshotAndSketchShareOneChronologicalList() throws Exception {
-        ImageClipboardSettings.setEnabled(app, true);
+        AutoScreenshots.refresh(app);
         Session s = new Session(editor());
         try {
             copy(ClipData.newPlainText("memo", "회의 준비물 목록"), 1_000);
@@ -366,7 +366,7 @@ public class ImageClipboardTest {
     }
 
     @Test public void nonImageFieldPastesTextButHatchesImagesAndChipFollowsLatestCopy() throws Exception {
-        ImageClipboardSettings.setEnabled(app, true);
+        AutoScreenshots.refresh(app);
         EditorInfo plain = editor();
         plain.contentMimeTypes = null;
         Session s = new Session(plain);
@@ -404,13 +404,25 @@ public class ImageClipboardTest {
             extra.putBoolean("android.content.extra.IS_SENSITIVE", true);
             secret.getDescription().setExtras(extra);
             copy(secret, 4_000);
-            assertEquals("•••••", s.controller.chip().label);
+            assertEquals("민감 정보", s.controller.chip().label);
+            assertFalse(s.controller.chip().image);
             assertEquals(3, MixedClips.items(app).size());
+            assertTrue(MixedClips.importScreenshot(app, syntheticCard("새 화면", "샘플", 0xffdcebf3),
+                    5_000, () -> true));
+            ShadowLooper.idleMainLooper();
+            assertTrue(s.controller.chip().image);
+            drain(MixedClips.class, "previews");
+            assertNotNull(s.controller.chip().thumbnail);
+            assertTrue(s.controller.pasteChip());
+            assertEquals(MixedClips.items(app).get(0).uri(), s.committed.get(1));
+            copy(secret, 6_000);
+            assertEquals("민감 정보", s.controller.chip().label);
+            assertEquals(4, MixedClips.items(app).size());
         } finally { s.close(); }
     }
 
     @Test public void noteImageSelectionCanPublishWithoutGalleryPermission() throws Exception {
-        ImageClipboardSettings.setEnabled(app, true);
+        AutoScreenshots.refresh(app);
         assertFalse(AutoScreenshots.hasPhotoAccess(app));
         EditorInfo text = editor();
         text.packageName = "synthetic.notes";
@@ -443,7 +455,7 @@ public class ImageClipboardTest {
     }
 
     @Test public void selectedAppTextReplacesThePreviousImageChipWithoutLeavingSelection() throws Exception {
-        ImageClipboardSettings.setEnabled(app, true);
+        AutoScreenshots.refresh(app);
         EditorInfo text = editor();
         text.packageName = "synthetic.notes";
         Session session = new Session(text);
@@ -465,7 +477,7 @@ public class ImageClipboardTest {
     }
 
     @Test public void samsungNotesObjectEditorWithViewIdCanCollectImagesButNotText() throws Exception {
-        ImageClipboardSettings.setEnabled(app, true);
+        AutoScreenshots.refresh(app);
         assertFalse(AutoScreenshots.hasPhotoAccess(app));
         EditorInfo objectEditor = new EditorInfo();
         objectEditor.packageName = "com.samsung.android.app.notes";
@@ -491,7 +503,7 @@ public class ImageClipboardTest {
     }
 
     @Test public void privateEditorsNeverCollectShowOrBackfill() throws Exception {
-        ImageClipboardSettings.setEnabled(app, true);
+        AutoScreenshots.refresh(app);
         EditorInfo password = editor();
         password.inputType |= InputType.TYPE_TEXT_VARIATION_PASSWORD;
         Session s = new Session(password);
@@ -510,16 +522,13 @@ public class ImageClipboardTest {
             copy(ClipData.newPlainText("memo", "일반 복사"), 2_000);
             assertEquals(1, MixedClips.items(app).size());
 
-            ImageClipboardSettings.setEnabled(app, false);
-            copy(ClipData.newPlainText("memo", "끈 상태 복사"), 3_000);
-            assertEquals(1, MixedClips.items(app).size());
         } finally { s.close(); }
     }
 
     @Test public void nonEditingWindowResumesNewCopiesAndScreenshotsAfterPrivateField() throws Exception {
         PhotoProvider media = installPhotoProvider();
         Shadows.shadowOf(app).grantPermissions("android.permission.READ_EXTERNAL_STORAGE");
-        ImageClipboardSettings.setEnabled(app, true);
+        AutoScreenshots.refresh(app);
         EditorInfo password = editor();
         password.inputType |= InputType.TYPE_TEXT_VARIATION_PASSWORD;
         Session s = new Session(password);
@@ -565,7 +574,7 @@ public class ImageClipboardTest {
     }
 
     @Test public void newPublicImageIsRecoveredAfterPrivateCopyWhenNotificationIsWithheld() throws Exception {
-        ImageClipboardSettings.setEnabled(app, true);
+        AutoScreenshots.refresh(app);
         EditorInfo password = editor();
         password.inputType |= InputType.TYPE_TEXT_VARIATION_PASSWORD;
         Session s = new Session(password);
@@ -594,17 +603,15 @@ public class ImageClipboardTest {
         } finally { s.close(); }
     }
 
-    @Test public void sketchCancelEditorChangeAndDisabledHistory() throws Exception {
+    @Test public void sketchCancelEditorChangeAndHistory() throws Exception {
         Session s = new Session(editor());
         try {
-            // History off: the sketch is still exported to clipboard and editor, but not recorded.
             Uri first = s.drawAndSave();
             assertNotNull(first);
-            assertTrue(MixedClips.items(app).isEmpty());
+            assertEquals(first, MixedClips.items(app).get(0).uri());
             assertTrue(ClipImages.exists(app, first));
             assertEquals(1, s.closed);
 
-            ImageClipboardSettings.setEnabled(app, true);
             View panel = s.open();
             assertTrue(s.controller.sketchOpen());
             text(panel, "완료").performClick();               // nothing drawn: done is disabled
@@ -614,8 +621,9 @@ public class ImageClipboardTest {
             assertEquals(2, s.closed);
 
             Uri second = s.drawAndSave();
+            assertEquals(first, second);
             assertEquals(1, MixedClips.items(app).size());
-            assertTrue("previous published sketch released", first.equals(second) || !ClipImages.exists(app, first));
+            assertTrue("export recorded in history remains available", ClipImages.exists(app, first));
             EditorInfo noImages = editor();
             noImages.contentMimeTypes = null;
             s.restart(noImages);
@@ -628,7 +636,7 @@ public class ImageClipboardTest {
 
     // ------------------------------------------------------------------ 0.4 migration and opt-in
 
-    @Test @Config(sdk = 35) public void v04ImagesAndSwitchCarryOverWithExplicitScreenshotOptOut() throws Exception {
+    @Test @Config(sdk = 35) public void v04ImagesCarryOverAndOldHistorySwitchDoesNotDisableRecording() throws Exception {
         Uri kept = ClipImages.storeStream(app, new ByteArrayInputStream(png(0xff0a0b0c)));
         Uri shot = ClipImages.storeStream(app, new ByteArrayInputStream(png(0xff0d0e0f)));
         app.getSharedPreferences("image_clipboard_index", 0).edit().putString("history",
@@ -636,7 +644,7 @@ public class ImageClipboardTest {
                         .put(new JSONArray().put(kept.toString()).put(4_000L).put(false))
                         .put(new JSONArray().put("content://elsewhere/img/x.png").put(1L).put(false)).toString()).apply();
         app.getSharedPreferences("image_clipboard_settings", 0).edit()
-                .putBoolean("enabled", true).putBoolean("screenshots", false).apply();
+                .putBoolean("enabled", false).putBoolean("screenshots", false).apply();
         Shadows.shadowOf(app).grantPermissions("android.permission.READ_MEDIA_IMAGES");
         app.getSharedPreferences("mixed_clips", 0).edit().clear().commit();
         resetProcessCache();
@@ -645,7 +653,7 @@ public class ImageClipboardTest {
         assertEquals(shot.toString(), items.get(0).value);
         assertTrue(items.get(0).image && items.get(0).screenshot);
         assertEquals(kept.toString(), items.get(1).value);
-        assertTrue(ImageClipboardSettings.enabled(app));
+        assertTrue(ImageClipboardSettings.collecting(app));
         assertTrue("explicit 0.4 opt-out is honoured", AutoScreenshots.previouslyDisabled(app));
         AutoScreenshots.refresh(app);
         assertTrue(app.getSystemService(JobScheduler.class).getAllPendingJobs().isEmpty());
@@ -664,10 +672,11 @@ public class ImageClipboardTest {
         assertTrue(app.getSharedPreferences("auto_screenshots", 0).getLong("since", 0) > 0);
     }
 
-    @Test @Config(sdk = 35) public void combinedSwitchRequestsPhotoAccessOnceThroughPermissionActivity() {
-        android.app.Activity settings = Robolectric.buildActivity(android.app.Activity.class).create().get();
-        ImageClipboardSettings.setCombined(settings, true);
-        assertTrue(ImageClipboardSettings.enabled(app));
+    @Test @Config(sdk = 35) public void settingsHeaderRequestsFullPhotoAccessAndHidesWhenGranted() {
+        SettingsActivity settings = Robolectric.buildActivity(SettingsActivity.class).setup().get();
+        View access = settings.findViewById(R.id.tt_gallery_access_action);
+        assertEquals(View.VISIBLE, access.getVisibility());
+        assertTrue(access.performClick());
         Intent started = Shadows.shadowOf(settings).getNextStartedActivity();
         assertNotNull(started);
         assertEquals(AutoScreenshots.PermissionActivity.class.getName(), started.getComponent().getClassName());
@@ -686,9 +695,8 @@ public class ImageClipboardTest {
         assertEquals("새 스크린샷을 클립보드에도 저장해요", ShadowToast.getTextOfLatestToast());
         assertEquals(1, app.getSystemService(JobScheduler.class).getAllPendingJobs().size());
 
-        ImageClipboardSettings.setCombined(settings, false);
-        ImageClipboardSettings.setCombined(settings, true);
-        assertNull("already granted: no second request", Shadows.shadowOf(settings).getNextStartedActivity());
+        settings.onWindowFocusChanged(true);
+        assertEquals(View.GONE, access.getVisibility());
     }
 
     @Test @Config(sdk = 35) public void oldFolderGrantDoesNotBlockGalleryScreenshotCollection() {
@@ -696,7 +704,7 @@ public class ImageClipboardTest {
         app.getContentResolver().takePersistableUriPermission(old, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
         app.getSharedPreferences("screenshot_folder", 0).edit().putString("tree", old.toString()).apply();
         Shadows.shadowOf(app).grantPermissions("android.permission.READ_MEDIA_IMAGES");
-        ImageClipboardSettings.setEnabled(app, true);
+        AutoScreenshots.refresh(app);
         assertFalse(app.getSharedPreferences("screenshot_folder", 0).contains("tree"));
         assertTrue(app.getContentResolver().getPersistedUriPermissions().isEmpty());
         assertEquals(1, app.getSystemService(JobScheduler.class).getAllPendingJobs().size());
@@ -704,7 +712,7 @@ public class ImageClipboardTest {
 
     @Test @Config(sdk = 35) public void partialPhotoAccessNeverArmsObserverOrJob() {
         Shadows.shadowOf(app).grantPermissions("android.permission.READ_MEDIA_VISUAL_USER_SELECTED");
-        ImageClipboardSettings.setEnabled(app, true);
+        AutoScreenshots.refresh(app);
         assertFalse(AutoScreenshots.hasPhotoAccess(app));
         assertTrue(app.getSystemService(JobScheduler.class).getAllPendingJobs().isEmpty());
         assertFalse(app.getSharedPreferences("auto_screenshots", 0).contains("since"));
@@ -715,7 +723,7 @@ public class ImageClipboardTest {
         resetProcessCache();
         PhotoProvider media = installPhotoProvider();
         Shadows.shadowOf(app).grantPermissions("android.permission.READ_MEDIA_IMAGES");
-        ImageClipboardSettings.setEnabled(app, true);       // combined switch only
+        AutoScreenshots.refresh(app);
         assertEquals(1, app.getSystemService(JobScheduler.class).getAllPendingJobs().size());
         long floor = app.getSharedPreferences("auto_screenshots", 0).getLong("since", -1);
         assertTrue(floor > 0);
@@ -750,7 +758,7 @@ public class ImageClipboardTest {
     @Test @Config(sdk = 35) public void publishedScreenshotUpdatesTheOpenPanelAndChipWithoutANotification() throws Exception {
         PhotoProvider media = installPhotoProvider();
         Shadows.shadowOf(app).grantPermissions("android.permission.READ_MEDIA_IMAGES");
-        ImageClipboardSettings.setEnabled(app, true);
+        AutoScreenshots.refresh(app);
         long floor = app.getSharedPreferences("auto_screenshots", 0).getLong("since", -1);
         Session s = new Session(editor());
         ActivityController<Activity> window = Robolectric.buildActivity(Activity.class).setup();
@@ -793,7 +801,7 @@ public class ImageClipboardTest {
     @Test @Config(sdk = 35) public void concreteMediaNotificationsImportNewScreenshotsWithoutAnImeWindow() throws Exception {
         PhotoProvider media = installPhotoProvider();
         Shadows.shadowOf(app).grantPermissions("android.permission.READ_MEDIA_IMAGES");
-        ImageClipboardSettings.setEnabled(app, true);
+        AutoScreenshots.refresh(app);
         List<JobInfo> jobs = app.getSystemService(JobScheduler.class).getAllPendingJobs();
         assertEquals(1, jobs.size());
         JobInfo.TriggerContentUri[] triggers = jobs.get(0).getTriggerContentUris();
@@ -821,23 +829,20 @@ public class ImageClipboardTest {
         assertEquals(2, MixedClips.items(app).size());
     }
 
-    @Test @Config(sdk = 35) public void foregroundChecksRespectPhotoAccessHistorySwitchAndPrivateEditor() throws Exception {
+    @Test @Config(sdk = 35) public void foregroundChecksRespectPhotoAccessAndPrivateEditor() throws Exception {
         PhotoProvider media = installPhotoProvider();
-        ImageClipboardSettings.setEnabled(app, true);
+        AutoScreenshots.refresh(app);
         Session s = new Session(editor());
         try {
             long taken = System.currentTimeMillis() + 1000;
             media.add(71, taken / 1000, taken, "Screenshots", "Screenshot_private.png", 0, 0);
             assertNoScreenshotScan(media); // no photo permission
-            ImageClipboardSettings.setEnabled(app, false);
             Shadows.shadowOf(app).grantPermissions("android.permission.READ_MEDIA_IMAGES");
-            s.restart(editor());
-            assertNoScreenshotScan(media); // history switched off
             EditorInfo password = editor();
             password.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
             s.restart(password);
-            ImageClipboardSettings.setEnabled(app, true);
-            assertNoScreenshotScan(media); // password editor, with permission and history enabled
+            AutoScreenshots.refresh(app);
+            assertNoScreenshotScan(media); // password editor, with photo permission
         } finally { s.close(); }
     }
 
@@ -925,11 +930,7 @@ public class ImageClipboardTest {
         assertFalse(ClipImages.paste(app, uri, editor, conn));
     }
 
-    @Test public void disabledSensitiveDuplicateAndObjectReplacementClipsAreNotIndexed() throws Exception {
-        MixedClips.observe(app, note(0xff010203));
-        drain(MixedClips.class, "copies");
-        assertTrue(MixedClips.items(app).isEmpty());
-        ImageClipboardSettings.setEnabled(app, true);
+    @Test public void sensitiveDuplicateAndObjectReplacementClipsAreNotIndexed() throws Exception {
         ClipData sensitive = note(0xff010203);
         PersistableBundle extra = new PersistableBundle();
         extra.putBoolean("android.content.extra.IS_SENSITIVE", true);
@@ -949,7 +950,7 @@ public class ImageClipboardTest {
     }
 
     @Test public void limitEvictsOldestFileAndClearDeletesAllRemainingImages() throws Exception {
-        ImageClipboardSettings.setEnabled(app, true);
+        AutoScreenshots.refresh(app);
         Uri first = null;
         for (int i = 0; i <= MixedClips.LIMIT; i++) {
             String data = note(i | 0xff002200).getItemAt(0).getHtmlText();

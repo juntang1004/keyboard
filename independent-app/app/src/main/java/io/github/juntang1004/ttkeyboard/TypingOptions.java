@@ -23,7 +23,7 @@ final class TypingOptions {
 
     /** Outcome of a rule change. Only {@link #ADDED} and {@link #UPDATED} change stored data. */
     enum Result {
-        ADDED, UPDATED, REMOVED, EMPTY, SAME, TOO_LONG, SPACE, JAMO_ONLY, CONTROL, TOO_MANY, NOT_FOUND, SAVE_FAILED;
+        ADDED, UPDATED, REMOVED, EMPTY, SAME, TOO_LONG, SPACE, JAMO_ONLY, CONTROL, COVERED, TOO_MANY, NOT_FOUND, SAVE_FAILED;
 
         boolean ok() { return this == ADDED || this == UPDATED || this == REMOVED; }
     }

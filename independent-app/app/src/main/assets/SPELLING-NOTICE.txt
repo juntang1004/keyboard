@@ -8,6 +8,19 @@
 0.4.0 변경   기존 베개 항목에 사용자가 요청한 배게 → 베개를 추가해 총 893쌍이다. 동사로도 읽히는 배게는 입력 문맥에 따라 제안한다.
 원본 보기    https://github.com/juntang1004/keyboard/blob/a08f1aa/source/mod2/spell_list.tsv
 
-원 목록의 잘못된 표기와 바른 표기를 사실형 단어쌍으로 옮겼다. 괄호로 묶인 활용형을 대응하는 순서대로 펼치고, 설정 화면의 대표 표기와 검색 분류, 일치 위치(어절 전체·처음·끝·중간 또는 조사 결합)를 앱용 표 형식으로 정리했다. 배포본은 363개 항목, 892개 표기 쌍을 담는다. 각 항목의 원래 메모와 근거는 위 기준 커밋에서 확인할 수 있다.
+원 목록의 잘못된 표기와 바른 표기를 사실형 단어쌍으로 옮겼다. 괄호로 묶인 활용형을 대응하는 순서대로 펼치고, 설정 화면의 대표 표기와 검색 분류, 일치 위치(어절 전체·처음·끝·중간 또는 조사 결합)를 앱용 표 형식으로 정리했다. 최초 배포본은 363개 항목, 892개 표기 쌍을 담았다. 각 항목의 원래 메모와 근거는 위 기준 커밋에서 확인할 수 있다.
 
 원 목록의 출처 주석은 ‘표준’을 국립국어원 표준국어대사전과 한국어 어문 규범(한글 맞춤법·표준어 규정), ‘외래’를 외래어 표기법으로 풀이한다. ‘서울’은 국립국어원 자료를 인용한 서울시 미디어허브의 「많이 틀리는 맞춤법」, ‘국트’는 국립국어원 트위터의 「틀리기 쉬운 우리말」을 위키트리에서 정리한 자료를 가리킨다. 이 표기는 원 목록 작성자가 남긴 출처 설명이다.
+
+0.10.11에서는 외래어 제안의 기준 표기를 추가했다. 일반 표기는 국립국어원 자료를 참고하고, 제품·서비스 이름과 관용 표기는 한국어 서비스에서 쓰는 표기를 우선했다. 표기 쌍은 앱에서 직접 구성했다.
+국립국어원 외래어 표기법 https://www.korean.go.kr/kornorms/regltn/regltnView.do?regltn_code=0003
+유튜브 해시태그 도움말 https://support.google.com/youtube/answer/10806146?hl=ko-KO
+유튜브 한국 블로그 https://blog.youtube/intl/ko-kr/news-and-events/made-on-youtube-creators-shorts-series-tv-features-kr/
+삼성 데스크탑 https://www.samsung.com/sec/desktop/all-desktop/
+마이크로소프트 서피스 랩탑 https://news.microsoft.com/source/asia/2025/07/01/%ED%95%9C%EA%B5%AD%EB%A7%88%EC%9D%B4%ED%81%AC%EB%A1%9C%EC%86%8C%ED%94%84%ED%8A%B8-copilot-pc-%EC%84%9C%ED%94%BC%EC%8A%A4-%EC%8B%A0%EC%A0%9C%ED%92%88-2%EC%A2%85-%EC%82%AC%EC%A0%84-%EC%98%88%EC%95%BD/?lang=ko
+어도비 포토샵 https://www.adobe.com/kr/products/photoshop.html
+네이버 DEVIEW https://developers.naver.com/d2/deview/
+네이버 광고주센터 https://ads.naver.com/help/faq/1371
+현대아울렛 https://www.ehyundai.com/newPortal/outlet/main.do?n=1
+CJ더마켓 돈까스 https://www.cjthemarket.com/the/product/category-product-list?ctgrId=0022&mid1=search_ca
+AI 허브 데이터셋 https://aihub.or.kr/intrcn/guid/usagepolicy.do

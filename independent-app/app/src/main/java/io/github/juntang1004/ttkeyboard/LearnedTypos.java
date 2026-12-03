@@ -30,7 +30,6 @@ import java.util.TreeMap;
  */
 final class LearnedTypos {
     static final int MAX_CANDIDATES = 300;
-    static final int MAX_EXCLUDED = 200;
     static final int MAX_WORD = 12;      // code points per side
     static final int MAX_MONTHS = 24;
 
@@ -51,9 +50,7 @@ final class LearnedTypos {
     private static final String ENABLED = "enabled";
     private static final String NOTICE = "notice_seen";
     private static final String ITEMS = "items";
-    private static final String PARTS_FORMAT = "learned_parts_v1";
-    private static final String EXCLUDED = "excluded";
-    private static final String IGNORED_PAIRS = "typo_ignored";
+    private static final String PARTS_FORMAT = "learned_parts_v2";
     private static final String AUTO_TOTAL = "auto_total";
     private static final String AUTO_MONTHS = "auto_months";
     private static final String WORD_MONTHS = "word_months";
@@ -90,7 +87,7 @@ final class LearnedTypos {
 
     // ---- candidates --------------------------------------------------------------------------
 
-    /** Learns a pair now. Returns true when stored; false when invalid, excluded or disabled. */
+    /** Learns a pair now. Returns true when stored; false when invalid or disabled. */
     static boolean observe(Context context, String from, String to) {
         return observe(context, from, to, System.currentTimeMillis());
     }
@@ -98,10 +95,11 @@ final class LearnedTypos {
     static boolean observe(Context context, String from, String to, long now) {
         if (!enabled(context)) return false;
         String[] pair = vet(from, to);
-        if (pair == null) return false;
+        return pair != null && !new Coverage(context).handles(pair[0], pair[1]) && store(context, pair, now);
+    }
+
+    private static boolean store(Context context, String[] pair, long now) {
         synchronized (LOCK) {
-            if (readExcluded(context, EXCLUDED).contains(pair[0])
-                    || readExcluded(context, IGNORED_PAIRS).contains(pair[0] + "\t" + pair[1])) return false;
             List<Candidate> items = read(context);
             boolean found = false;
             for (int i = 0; i < items.size(); i++) {
@@ -123,6 +121,10 @@ final class LearnedTypos {
 
     /** DOROK Ext.fixAfterKey and Typo.addPair, backed by this app's private candidate store. */
     static void recordRetype(Context context, FixLearn.Result result) {
+        Calib.load(context);
+        for (FixLearn.Learned touch : result.touches) {
+            if (touch.error && !Calib.nearError(touch.want, touch.dx, touch.dy)) return;
+        }
         if (!result.touches.isEmpty() && Calib.isOn(context)) {
             List<Calib.Learned> samples = new ArrayList<>(result.touches.size());
             for (FixLearn.Learned l : result.touches)
@@ -132,29 +134,31 @@ final class LearnedTypos {
         if (result.typo == null) return;
         String original = TypingOptions.normalize(result.typo);
         String corrected = TypingOptions.normalize(result.right);
-        synchronized (LOCK) {
-            if (readExcluded(context, EXCLUDED).contains(original)
-                    || readExcluded(context, IGNORED_PAIRS).contains(original + "\t" + corrected)) return;
-        }
         Coverage coverage = new Coverage(context);
-        List<String[]> parts = LearnedCorrectionParts.split(original, corrected);
-        if (parts.size() == 1 && coverage.handles(original, corrected)) return;
+        List<String[]> parts = LearnedCorrectionParts.candidates(original, corrected);
+        if (!enabled(context) || coverage.handles(original, corrected)) return;
         for (String[] part : parts) {
-            String from = TypingOptions.normalize(part[0]), to = TypingOptions.normalize(part[1]);
-            if (from.length() >= 2 && !coverage.handles(from, to)) observe(context, from, to);
+            String[] pair = vet(part[0], part[1]);
+            if (pair == null || coverage.handles(pair[0], pair[1])) continue;
+            // A local span can end before the space restored by the same retype.
+            if (parts.size() > 1 && corrected.contains(pair[1] + " ")
+                    && LearnedCorrectionParts.bottomKeyCorrection(pair[0], pair[1])) continue;
+            store(context, pair, System.currentTimeMillis());
         }
+    }
+
+    static boolean alreadyCovered(Context context, String from, String to) {
+        return new Coverage(context).handles(TypingOptions.normalize(from), TypingOptions.normalize(to));
     }
 
     private static final class Coverage {
         private final Map<String, String> personal, recommended;
         private final Set<String> registeredParts = new HashSet<>();
-        private final boolean bottom;
         private final SpellCatalog spelling;
 
         Coverage(Context context) {
             personal = TypingOptions.rules(context);
-            recommended = RecommendedCorrections.activePatterns(TypingOptions.excludedRecommendations(context));
-            bottom = TypingOptions.autoCorrect(context);
+            recommended = RecommendedCorrections.patterns();
             spelling = SpellBook.catalog(context);
             personal.forEach(this::rememberParts);
             for (SpellCatalog.Rule rule : spelling.rules()) {
@@ -170,10 +174,12 @@ final class LearnedTypos {
         }
 
         boolean handles(String from, String to) {
-            if (personal.containsKey(from) || registeredParts.contains(from + "\t" + to)
+            if (from.isEmpty() || to.isEmpty() || from.equals(to)) return false;
+            if (personal.containsKey(from) || recommended.containsKey(from) || registeredParts.contains(from + "\t" + to)
                     || CorrectionBatch.apply(from, personal).text.equals(to)
-                    || CorrectionBatch.apply(from, recommended).text.equals(to)
-                    || (bottom && LearnedCorrectionParts.bottomKeyCorrection(from, to))) return true;
+                    || CorrectionBatch.apply(from, recommended).text.equals(to)) return true;
+            for (BuiltInCorrectionRule rule : BuiltInCorrectionRule.values())
+                if (rule.covers(from, to)) return true;
             SpellCatalog.Result match = spelling.match(from, id -> true);
             return match != null && match.replacement.equals(to);
         }
@@ -181,8 +187,11 @@ final class LearnedTypos {
 
     static List<Candidate> pending(Context context) {
         Coverage coverage = new Coverage(context);
-        List<Candidate> candidates = new ArrayList<>(list(context, Order.COUNT));
-        candidates.removeIf(c -> coverage.handles(c.from, c.to));
+        List<Candidate> candidates = new ArrayList<>(), duplicates = new ArrayList<>();
+        for (Candidate candidate : list(context, Order.COUNT)) {
+            (coverage.handles(candidate.from, candidate.to) ? duplicates : candidates).add(candidate);
+        }
+        if (!duplicates.isEmpty()) deleteCandidates(context, duplicates);
         return candidates;
     }
 
@@ -249,54 +258,14 @@ final class LearnedTypos {
         synchronized (LOCK) { prefs(context).edit().remove(ITEMS).commit(); }
     }
 
-    // ---- exclusions --------------------------------------------------------------------------
-
-    /** Never learn this source word again and drop its current candidates. */
-    static boolean exclude(Context context, String from) {
-        String word = TypingOptions.normalize(from);
-        if (word.isEmpty() || word.indexOf(' ') >= 0 || word.codePointCount(0, word.length()) > MAX_WORD) return false;
-        synchronized (LOCK) {
-            List<String> excluded = readExcluded(context, EXCLUDED);
-            if (!excluded.contains(word)) {
-                if (excluded.size() >= MAX_EXCLUDED) excluded.remove(0);
-                excluded.add(word);
-                writeExcluded(context, EXCLUDED, excluded);
-            }
-            List<Candidate> items = read(context);
-            boolean changed = false;
-            for (Iterator<Candidate> it = items.iterator(); it.hasNext(); ) {
-                if (it.next().from.equals(word)) { it.remove(); changed = true; }
-            }
-            if (changed) write(context, items);
-        }
-        return true;
-    }
-
-    static boolean include(Context context, String from) {
-        return removeExclusion(context, EXCLUDED, TypingOptions.normalize(from));
-    }
-
-    private static boolean removeExclusion(Context context, String pref, String key) {
-        synchronized (LOCK) {
-            List<String> excluded = readExcluded(context, pref);
-            boolean removed = excluded.remove(key);
-            if (removed) writeExcluded(context, pref, excluded);
-            return removed;
-        }
-    }
-
-    /** Excluded source words, sorted. */
-    static List<String> excluded(Context context) {
-        List<String> list;
-        synchronized (LOCK) { list = readExcluded(context, EXCLUDED); }
-        Collections.sort(list);
-        return Collections.unmodifiableList(list);
-    }
-
     // ---- registering as rules ----------------------------------------------------------------
 
     /** Registers a candidate as a user rule (single click). On success the candidate is removed. */
     static TypingOptions.Result register(Context context, String from, String to) {
+        if (alreadyCovered(context, from, to)) {
+            delete(context, from, to);
+            return TypingOptions.Result.COVERED;
+        }
         TypingOptions.Result result = TypingOptions.addRule(context, from, to);
         if (result.ok()) delete(context, from, to);
         return result;
@@ -309,15 +278,14 @@ final class LearnedTypos {
      */
     static int promote(Context context, int minCount) {
         Map<String, String> existing = TypingOptions.rules(context);
-        List<Candidate> sorted = list(context, Order.COUNT);
+        List<Candidate> sorted = pending(context);
         List<String> done = new ArrayList<>();
         int added = 0;
         for (Candidate c : sorted) {
             if (c.count < Math.max(1, minCount) || done.contains(c.from) || existing.containsKey(c.from)) continue;
             done.add(c.from);
-            if (TypingOptions.addRule(context, c.from, c.to) == TypingOptions.Result.ADDED) {
+            if (register(context, c.from, c.to) == TypingOptions.Result.ADDED) {
                 added++;
-                delete(context, c.from, c.to);
             } else if (TypingOptions.rules(context).size() >= TypingOptions.MAX_RULES) {
                 break;
             }
@@ -368,38 +336,6 @@ final class LearnedTypos {
         synchronized (LOCK) { prefs(context).edit().remove(AUTO_TOTAL).remove(AUTO_MONTHS).commit(); }
     }
 
-
-    // DOROK Typo stores an ignored pair as typo + tab + right. Version 0.4 stored source words.
-
-    static boolean ignore(Context context, String from) { return exclude(context, from); }
-
-    static void ignorePair(Context context, String from, String to) {
-        String[] pair = vet(from, to);
-        if (pair == null) return;
-        synchronized (LOCK) {
-            List<String> ignored = readExcluded(context, IGNORED_PAIRS);
-            String key = pair[0] + "\t" + pair[1];
-            if (!ignored.contains(key)) ignored.add(key);
-            List<Candidate> items = read(context);
-            items.removeIf(c -> c.from.equals(pair[0]) && c.to.equals(pair[1]));
-            prefs(context).edit().putString(IGNORED_PAIRS, new JSONArray(ignored).toString())
-                    .putString(ITEMS, encodeItems(items)).apply();
-        }
-    }
-
-    static boolean unignore(Context context, String key) {
-        return key != null && key.indexOf('\t') >= 0
-                ? removeExclusion(context, IGNORED_PAIRS, key) : include(context, key);
-    }
-
-    static List<String> ignored(Context context) {
-        synchronized (LOCK) {
-            List<String> keys = readExcluded(context, EXCLUDED);
-            keys.addAll(readExcluded(context, IGNORED_PAIRS));
-            Collections.sort(keys);
-            return Collections.unmodifiableList(keys);
-        }
-    }
 
     // ---- rule usage and completed words ------------------------------------------------------
 
@@ -586,6 +522,11 @@ final class LearnedTypos {
         String from = TypingOptions.normalize(rawFrom);
         String to = TypingOptions.normalize(rawTo);
         if (TypingOptions.validate(from, to) != null) return null;
+        if (to.indexOf(' ') >= 0) {
+            if (!LearnedCorrectionParts.bottomKeyCorrection(from, to)) return null;
+            for (String word : to.split(" ")) if (!plainHangul(word)) return null;
+            return from.length() <= MAX_WORD && to.length() <= MAX_WORD ? new String[]{from, to} : null;
+        }
         if (!plainHangul(from) || !plainHangul(to)) return null;
         int fl = from.codePointCount(0, from.length());
         int tl = to.codePointCount(0, to.length());
@@ -787,10 +728,11 @@ final class LearnedTypos {
         } catch (JSONException e) {
             out.clear();
         }
-        if (!prefs(context).getBoolean(PARTS_FORMAT, false)) {
+        boolean upgradeParts = !prefs(context).getBoolean(PARTS_FORMAT, false);
+        if (upgradeParts) {
             Map<String, Candidate> parts = new LinkedHashMap<>();
             for (Candidate c : out) {
-                for (String[] part : LearnedCorrectionParts.split(c.from, c.to)) {
+                for (String[] part : LearnedCorrectionParts.candidates(c.from, c.to)) {
                     String[] pair = vet(part[0], part[1]);
                     if (pair == null) continue;
                     String key = pair[0] + "\t" + pair[1];
@@ -803,8 +745,8 @@ final class LearnedTypos {
                 }
             }
             out = new ArrayList<>(parts.values());
-            write(context, out);
         }
+        if (upgradeParts) write(context, out);
         return out;
     }
 
@@ -830,23 +772,6 @@ final class LearnedTypos {
             if (a.count < b.count || (a.count == b.count && a.lastSeen < b.lastSeen)) index = i;
         }
         return index;
-    }
-
-    private static List<String> readExcluded(Context context, String pref) {
-        List<String> out = new ArrayList<>();
-        String raw = prefs(context).getString(pref, null);
-        if (raw == null) return out;
-        try {
-            JSONArray array = new JSONArray(raw);
-            for (int i = 0; i < array.length(); i++) out.add(array.getString(i));
-        } catch (JSONException e) {
-            out.clear();
-        }
-        return out;
-    }
-
-    private static void writeExcluded(Context context, String pref, List<String> excluded) {
-        prefs(context).edit().putString(pref, new JSONArray(excluded).toString()).commit();
     }
 
     private static TreeMap<String, Integer> readMonths(Context context) {

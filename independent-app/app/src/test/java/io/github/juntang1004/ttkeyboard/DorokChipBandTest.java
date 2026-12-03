@@ -113,6 +113,44 @@ public class DorokChipBandTest {
         open(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE, EditorInfo.IME_ACTION_NONE);
     }
 
+    @Test public void exactLoanwordSpellingPersistsAndCorrectsBeforeSearch() throws Exception {
+        SpellBook.setAutomatic(service, true);
+        open(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_FILTER | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
+                EditorInfo.IME_ACTION_SEARCH);
+        View toolbar = org.robolectric.util.ReflectionHelpers.getField(panel, "toolbar");
+        View clipboard = org.robolectric.util.ReflectionHelpers.getField(panel, "tbClip");
+        assertEquals(View.VISIBLE, toolbar.getVisibility());
+        assertEquals(View.VISIBLE, clipboard.getVisibility());
+        java.util.concurrent.atomic.AtomicReference<String> submitted = new java.util.concurrent.atomic.AtomicReference<>();
+        field.setOnEditorActionListener((v, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_SEARCH) return false;
+            submitted.set(v.getText().toString());
+            return true;
+        });
+
+        type("ㅇㅠㅌㅡㅂㅜ", 5, null);
+        assertEquals("유트부", field.getText().toString());
+        assertEquals("유튜브", chipText());
+        staleSuffix = true;
+        boundary("enter");
+        assertEquals("유튜브", submitted.get());
+    }
+
+    @Test public void searchWithoutPersonalizedLearningOffersOtherCatalogSpelling() throws Exception {
+        SpellBook.setAutomatic(service, true);
+        open(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
+                EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        View phrases = org.robolectric.util.ReflectionHelpers.getField(panel, "tbMsg");
+        View clipboard = org.robolectric.util.ReflectionHelpers.getField(panel, "tbClip");
+        assertEquals(View.VISIBLE, phrases.getVisibility());
+        assertEquals(View.GONE, clipboard.getVisibility());
+        type("ㅎㅐㅅㅣㅌㅔㄱㅡ", -1, null);
+        assertEquals("해시태그", chipText());
+        boundary("space");
+        assertEquals("해시태그 ", field.getText().toString());
+        assertEquals(0, SpellBook.stats(service, "외래어.해시태그").accepted);
+    }
+
     /** Both bundled assets load on one background thread: the DOROK model first, then the word list. */
     private static void awaitModels() throws Exception {
         long deadline = System.nanoTime() + 8_000_000_000L;
@@ -203,7 +241,150 @@ public class DorokChipBandTest {
         return c == null || c.getVisibility() != View.VISIBLE ? null : ((TextView) c).getText().toString();
     }
 
+    private void layoutKeyboard() {
+        panel.measure(View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(HEIGHT, View.MeasureSpec.EXACTLY));
+        panel.layout(0, 0, WIDTH, panel.getMeasuredHeight());
+    }
+
+    private void typeBrokenChange(float hit) {
+        type("ㅂㅏ", -1, "");
+        tap("@shift");
+        layoutKeyboard();
+        tap("ㄲ");
+        layoutKeyboard();
+        tap("ㅜ");
+        tap("ㅏ", hit, .5f);
+    }
+
+    @Test public void brokenCompoundUsesTheTapDirectionAndCanBeUndone() throws Exception {
+        for (float hit : new float[]{.18f, .82f}) {
+            openPlain();
+            typeBrokenChange(hit);
+            String expected = hit < .5f ? "바꿔" : "바뀌";
+            assertEquals("바꾸ㅏ", text());
+            assertEquals(expected, chipText());
+            boundary("space");
+            assertEquals(expected + " ", text());
+            boundary("space");
+            assertEquals("바꾸ㅏ ", text());
+        }
+    }
+
+    @Test public void brokenCompoundLooksAtTheFollowingSyllableBeforeApplying() throws Exception {
+        openPlain();
+        typeBrokenChange(.5f);
+        assertNotNull(chipText());
+        boundary("space");
+        assertEquals("바꾸ㅏ ", text());
+
+        openPlain();
+        typeBrokenChange(.18f);
+        type("ㅇㅓ", -1, "");
+        assertEquals("바뀌어", chipText());
+        boundary("space");
+        assertEquals("바뀌어 ", text());
+    }
+
+    @Test public void brokenCrossTypeRuleHasItsOwnToggleAndPreservesCompleteWords() throws Exception {
+        TypingOptions.setAutoCorrect(service, false);
+        openPlain();
+        type("ㄷㅏ", -1, "");
+        tap("ㅛ", .18f, .5f);
+        tap("ㅣ");
+        assertEquals("다시", chipText());
+        boundary("space");
+        assertEquals("다시 ", text());
+
+        openPlain();
+        type("ㅎㅏ", -1, "");
+        tap("ㅛ", .18f, .5f);
+        tap("ㅠ");
+        assertEquals("하ㅛㅠ", text());
+        assertEquals("하슈", chipText());
+        boundary("space");
+        assertEquals("하슈 ", text());
+
+        BuiltInCorrectionRule.BROKEN_WORD.setEnabled(service, false);
+        openPlain();
+        type("ㄷㅏ", -1, "");
+        tap("ㅛ", .18f, .5f);
+        tap("ㅣ");
+        assertNull(chipText());
+        boundary("space");
+        assertEquals("다ㅛㅣ ", text());
+
+        BuiltInCorrectionRule.BROKEN_WORD.setEnabled(service, true);
+        openPlain();
+        type("ㄱㅜㄹ", -1, "");
+        assertNull(chipText());
+        boundary("space");
+        type("ㅋㅌ", -1, "");
+        assertNull(chipText());
+        boundary("space");
+        assertEquals("굴 ㅋㅌ ", text());
+    }
+
+    @Test public void brokenCompoundComparesTheAdjustedNeighborCenters() throws Exception {
+        openPlain();
+        Calib.resetParams(service);
+        TouchLearning.setEnabled(service, true);
+        String keys = "ㅂㅏㄲㅜㅏ";
+        float x = TouchGeometry.bounds(TouchGeometry.index(EditorPolicy.Page.KOREAN, "ㅏ")).centerX();
+        float[] taps = {Float.NaN, Float.NaN, Float.NaN, Float.NaN, x};
+        try {
+            for (float shift : new float[]{.35f, -.35f}) {
+                Calib.setParam(service, "ㅓ", shift, 0, 1);
+                Calib.setParam(service, "ㅣ", shift, 0, 1);
+                BrokenWordCorrection.Result result = BrokenWordCorrection.find(keys, "바꾸ㅏ", taps,
+                        new boolean[keys.length()], service, false, false);
+                assertNotNull(result);
+                assertEquals(shift > 0 ? "바꿔" : "바뀌", result.text());
+                assertTrue(result.automatic());
+            }
+        } finally { Calib.resetParams(service); }
+    }
+
     private String text() { return field.getText().toString(); }
+
+    @Test public void horizontalVowelsRepairEitherSideAndRespectTheShiftFace() throws Exception {
+        for (String[] pair : new String[][]{
+                {"ㅇㅡㅏ", "의"}, {"ㄱㅗㅑ", "괘"}, {"ㄱㅓㅏ", "과"}, {"ㄱㅜㅐ", "궤"}}) {
+            openPlain();
+            type(pair[0], -1, "");
+            assertEquals(pair[1], chipText());
+            boundary("space");
+            assertEquals(pair[1] + " ", text());
+        }
+        openPlain();
+        type("ㄱㅗ", -1, "");
+        tap("@shift");
+        layoutKeyboard();
+        tap("ㅑ");
+        boundary("space");
+        assertEquals("고ㅑ ", text());
+    }
+
+    @Test public void repeatedKeysAndParticlesAreSeparateBuiltInRules() throws Exception {
+        openPlain();
+        type("ㄱㅏㅂㅂㄴㅣㄷㅏ", -1, "");
+        assertEquals("갑니다", chipText());
+        boundary("space");
+        assertEquals("갑니다 ", text());
+        type("ㅊㅣㄴㄱㅜㅇㅡㄴ", -1, "");
+        assertEquals("친구는", chipText());
+        boundary("space");
+        assertEquals("갑니다 친구는 ", text());
+
+        BuiltInCorrectionRule.REPEATED_KEY.setEnabled(service, false);
+        BuiltInCorrectionRule.PARTICLE.setEnabled(service, false);
+        openPlain();
+        type("ㄱㅏㅂㅂㄴㅣㄷㅏ", -1, "");
+        boundary("space");
+        type("ㅊㅣㄴㄱㅜㅇㅡㄴ", -1, "");
+        boundary("space");
+        assertEquals("갑ㅂ니다 친구은 ", text());
+    }
 
     @Test public void registeredRuleWorksOnFirstFocusAndRepeatedEntryWithUnknownInitialSelection() throws Exception {
         assertTrue(TypingOptions.addRule(service, "고ㅓ", "과").ok());
@@ -222,22 +403,22 @@ public class DorokChipBandTest {
     }
 
     @Test public void excludingRecommendationsUpdatesTheOpenImeAndRetainsPersonalRules() throws Exception {
-        assertTrue(TypingOptions.addRule(service, "고ㅓ", "과").ok());
+        assertTrue(TypingOptions.addRule(service, "규ㅏ", "과").ok());
         openPlain();
         type("ㄷㅗㅓ", -1, null);
         assertEquals("돠", chipText());
         boundary("space");
         assertEquals("돠 ", text());
-        TypingOptions.setRecommendationEnabled(service, "고ㅓ", false);
-        type("ㄱㅗㅓ", -1, null);
+        TypingOptions.setRecommendationEnabled(service, "규ㅏ", false);
+        type("ㄱㅠㅏ", -1, null);
         assertNull(chipText());
         boundary("space");
-        assertEquals("돠 고ㅓ ", text());
-        assertEquals("과", TypingOptions.rules(service).get("고ㅓ"));
-        TypingOptions.setRecommendationEnabled(service, "고ㅓ", true);
-        type("ㄱㅗㅓ", -1, null);
+        assertEquals("돠 규ㅏ ", text());
+        assertEquals("과", TypingOptions.rules(service).get("규ㅏ"));
+        TypingOptions.setRecommendationEnabled(service, "규ㅏ", true);
+        type("ㄱㅠㅏ", -1, null);
         boundary("space");
-        assertEquals("돠 고ㅓ 과 ", text());
+        assertEquals("돠 규ㅏ 과 ", text());
     }
 
     @Test public void reportedEmbeddedVowelHasDifferentResultsWithOnlyItsTouchHeightChanged() throws Exception {
@@ -320,6 +501,154 @@ public class DorokChipBandTest {
         boundary("space");
         assertEquals("구규가 ", text());
         assertEquals(2, deletes); // apply and undo, with one trailing space throughout
+    }
+
+    @Test public void twoBackspacesAndRetypingLearnTheFullWordWithoutASpace() throws Exception {
+        openPlain();
+        type("ㅈㅗㄱㅡㅁㅁ", -1, null);
+        tap("ㅣ", .04f, .5f);
+        tap("ㄴ");
+        assertEquals("조금민", text());
+        tap("@backspace");
+        tap("@backspace");
+        type("ㅏㄴ", -1, null);
+        assertEquals("조금만", text());
+        service.onFinishInputView(false);
+        assertTrue(LearnedTypos.pending(service).stream()
+                .anyMatch(pair -> pair.from.equals("조금민") && pair.to.equals("조금만")));
+    }
+
+    @Test public void aSpaceAfterAParticleCanBeRestoredEvenFromACenterTap() throws Exception {
+        String raw = "ㅁㅜㄴㅈㅏㅇㅇㅡㄴㅜㅈㅣㅇㅜㅓ";
+        for (boolean automatic : new boolean[]{true, false}) {
+            TypingOptions.setAutoCorrect(service, automatic);
+            openPlain();
+            type(raw, -1, null);
+            assertEquals("문장으누지워", text());
+            boundary("space");
+            assertEquals(automatic ? "문장은 지워 " : "문장으누지워 ", text());
+        }
+    }
+
+    @Test public void retypingDoesNotLearnATypoFromTheMiddleOfTheWrongKey() throws Exception {
+        TouchLearning.reset(service);
+        TouchLearning.setEnabled(service, true);
+        Calib.loadHistory(service);
+        openPlain();
+        type("ㅈㅗㄱㅡㅁㅁㅣㄴ", -1, null);
+        assertEquals("조금민", text());
+        tap("@backspace");
+        tap("@backspace");
+        type("ㅏㄴ", -1, null);
+        assertEquals("조금만", text());
+        assertFalse(LearnedTypos.pending(service).stream().anyMatch(pair -> pair.from.equals("조금민")));
+        assertEquals(0, Calib.countSrc('F'));
+    }
+
+    @Test public void retypeDiscardsIntermediateWordThatIsDeletedAgain() throws Exception {
+        LearnedTypos.clear(service);
+        LearnedTypos.setEnabled(service, true);
+        openPlain();
+        type("ㅈㅣㄱㅡㅁㄱㅓ", -1, null);
+        assertEquals("지금거", text());
+        tap("@backspace");
+        tap("@backspace");
+        assertEquals("지금", text());
+        tap("@shift");
+        panel.measure(View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(HEIGHT, View.MeasureSpec.EXACTLY));
+        panel.layout(0, 0, WIDTH, panel.getMeasuredHeight());
+        tap("ㄲ");
+        panel.measure(View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(HEIGHT, View.MeasureSpec.EXACTLY));
+        panel.layout(0, 0, WIDTH, panel.getMeasuredHeight());
+        tap("ㅓ");
+        assertEquals("지금꺼", text());
+        assertTrue(LearnedTypos.pending(service).isEmpty());
+        tap("@backspace");
+        type("ㅏㅈㅣ", -1, null);
+        assertEquals("지금까지", text());
+        boundary("space");
+        assertFalse(LearnedTypos.pending(service).stream()
+                .anyMatch(c -> c.from.equals("지금거") && c.to.equals("지금꺼")));
+    }
+
+    @Test public void automaticCorrectionsLearnOnlyTouchesNearTheIntendedKey() throws Exception {
+        TypingOptions.addRule(service, "오카", "오타");
+        TouchLearning.setEnabled(service, true);
+        for (boolean near : new boolean[]{true, false}) {
+            for (String[] example : new String[][]{
+                    {"ㅇㅡ", "ㅏ", "", "으ㅏ", "의", "ㅣ"},
+                    {"ㅇㅗ", "ㅋ", "ㅏ", "오카", "오타", "ㅌ"}}) {
+                openPlain();
+                TouchHistory.clearPoints(service, null);
+                type(example[0], -1, null);
+                tap(example[1], near ? .95f : .5f, .5f);
+                type(example[2], -1, null);
+                assertEquals(example[3], text());
+                boundary("space");
+                assertEquals(example[4] + " ", text());
+                Calib.loadHistory(service);
+                long errors = Calib.samples.stream()
+                        .filter(sample -> sample.src == 'F' && sample.p.equals(example[1]) && sample.t.equals(example[5]))
+                        .count();
+                assertEquals(example[3] + " near=" + near, near ? 1 : 0, errors);
+            }
+        }
+    }
+
+    @Test public void retypeLearnsSpaceNeighborOnlyWhenTheExistingRuleDoesNotCoverIt() throws Exception {
+        String[][] examples = {{"지그무학습", "지금 학습"}, {"관련되누하위", "관련된 하위"},
+                {"인시구안된", "인식 안된"}, {"빨가우파랑", "빨강 파랑"}, {"눌리누터치", "눌린 터치"}};
+        for (String[] pair : examples) {
+            openPlain();
+            for (char key : FixLearn.keys(pair[0])) {
+                if (key == 'ㅃ') {
+                    tap("@shift");
+                    panel.measure(View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+                            View.MeasureSpec.makeMeasureSpec(HEIGHT, View.MeasureSpec.EXACTLY));
+                    panel.layout(0, 0, WIDTH, panel.getMeasuredHeight());
+                }
+                if (key == 'ㅜ') tap("ㅜ", .5f, .96f);
+                else tap(String.valueOf(key));
+            }
+            assertEquals(pair[0], text());
+            for (char ignored : FixLearn.keys(pair[0])) tap("@backspace");
+            assertEquals("", text());
+            for (char key : FixLearn.keys(pair[1])) {
+                if (key == 'ㅃ') {
+                    tap("@shift");
+                    panel.measure(View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+                            View.MeasureSpec.makeMeasureSpec(HEIGHT, View.MeasureSpec.EXACTLY));
+                    panel.layout(0, 0, WIDTH, panel.getMeasuredHeight());
+                }
+                tap(key == ' ' ? "@space" : String.valueOf(key));
+            }
+            assertEquals(pair[1], text());
+            boundary("space");
+            assertEquals(pair[0] + ": " + FixLearn.lastSkip, !DorokTypo.spaceRuleCovers(pair[0], pair[1]),
+                    LearnedTypos.pending(service).stream()
+                    .anyMatch(c -> c.from.equals(pair[0]) && c.to.equals(pair[1])));
+        }
+    }
+
+    @Test public void aSupportedSpaceRuleCorrectsDesignAgainAndManualRetypeKeepsTheContext() throws Exception {
+        String wrong = "디자이누다시", right = "디자인 다시";
+        openPlain();
+        for (char key : FixLearn.keys(wrong)) {
+            if (key == 'ㅜ') tap("ㅜ", .5f, .96f);
+            else tap(String.valueOf(key));
+        }
+        assertEquals(wrong, text());
+        boundary("space");
+        assertEquals(right + " ", text());
+
+        FixLearn.Result retyped = new FixLearn.Result();
+        retyped.typo = wrong;
+        retyped.right = right;
+        retyped.touches.add(new FixLearn.Learned(Calib.SP, "ㅜ", 1.45f, -.52f, true));
+        LearnedTypos.recordRetype(service, retyped);
+        assertTrue(LearnedTypos.pending(service).stream().anyMatch(c -> c.from.equals(wrong) && c.to.equals(right)));
     }
 
     @Test public void retypingAfterPartialDeleteKeepsBothSpacesAndJoinsAnEnding() throws Exception {

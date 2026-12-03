@@ -17,11 +17,12 @@ import java.util.function.Predicate;
  * Context free so it can be tested on the JVM; {@link SpellBook} adds storage on top.
  *
  * <p>Modes: {@code x} exact whole word, {@code w} whole word optionally followed by Korean particles,
- * {@code p} word prefix (start), {@code e} word ending (suffix), {@code s} substring anywhere inside the word.
+ * {@code p} word prefix (start), {@code e} word ending (suffix), {@code s} substring anywhere inside the word,
+ * {@code q} exact text at a sentence boundary.
  */
 final class SpellCatalog {
     static final SpellCatalog EMPTY = new SpellCatalog(Collections.emptyList());
-    static final String MODES = "xwpes";
+    static final String MODES = "xwpesq";
     private static final int MAX_PARTICLES = 3;
 
     /** Particles that attach regardless of the preceding sound. */
@@ -87,13 +88,15 @@ final class SpellCatalog {
 
     private final List<Rule> rules;
     private final Map<Character, List<Pair>> byFirst = new HashMap<>();
+    private final List<Pair> sentenceEndings = new ArrayList<>();
 
     private SpellCatalog(List<Rule> rules) {
         this.rules = Collections.unmodifiableList(rules);
         for (Rule rule : rules) {
             for (int i = 0; i < rule.wrongs.size(); i++) {
                 Pair pair = new Pair(rule, rule.wrongs.get(i), rule.rights.get(i));
-                byFirst.computeIfAbsent(pair.wrong.charAt(0), c -> new ArrayList<>()).add(pair);
+                if (rule.mode == 'q') sentenceEndings.add(pair);
+                else byFirst.computeIfAbsent(pair.wrong.charAt(0), c -> new ArrayList<>()).add(pair);
             }
         }
     }
@@ -133,6 +136,19 @@ final class SpellCatalog {
 
     List<Rule> rules() {
         return rules;
+    }
+
+    /** Returns the longest enabled ending that starts at a word boundary. */
+    Result matchSentenceEnd(String text, Predicate<String> enabled) {
+        Pair best = null;
+        for (Pair pair : sentenceEndings) {
+            int start = text.length() - pair.wrong.length();
+            if (start < 0 || !text.endsWith(pair.wrong)
+                    || (start > 0 && Character.isLetterOrDigit(text.codePointBefore(start)))
+                    || !enabled.test(pair.rule.id)) continue;
+            if (best == null || pair.wrong.length() > best.wrong.length()) best = pair;
+        }
+        return best == null ? null : new Result(best.wrong, best.right, Collections.singletonList(best.rule.id));
     }
 
     /**

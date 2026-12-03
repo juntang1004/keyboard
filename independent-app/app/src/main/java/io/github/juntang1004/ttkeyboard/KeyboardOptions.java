@@ -13,6 +13,8 @@ final class KeyboardOptions {
     static final String CONTRAST = "contrast";
     private static final String HEIGHT = "height_percent";
     private static final String NUMBERS = "number_row";
+    private static final String TALL_NUMBER_ROW = "tall_number_row";
+    private static final String ALTERNATE_HINTS = "alternate_hints";
     private static final String RESUME_HANGUL = "resume_hangul";
     private static final String DELETE_COMMITTED_JAMO = "delete_committed_jamo";
     private static final String THEME = "theme";
@@ -65,6 +67,22 @@ final class KeyboardOptions {
 
     static void setNumberRow(Context context, boolean visible) {
         prefs(context).edit().putBoolean(NUMBERS, visible).apply();
+    }
+
+    static boolean tallNumberRow(Context context) {
+        return prefs(context).getBoolean(TALL_NUMBER_ROW, true);
+    }
+
+    static void setTallNumberRow(Context context, boolean tall) {
+        prefs(context).edit().putBoolean(TALL_NUMBER_ROW, tall).apply();
+    }
+
+    static boolean alternateHints(Context context) {
+        return prefs(context).getBoolean(ALTERNATE_HINTS, true);
+    }
+
+    static void setAlternateHints(Context context, boolean visible) {
+        prefs(context).edit().putBoolean(ALTERNATE_HINTS, visible).apply();
     }
 
     static boolean keySound(Context context) {

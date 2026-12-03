@@ -21,18 +21,24 @@ final class AlternateKeys {
     static final class Key extends Button {
         private final Paint hint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private String choices = "";
+        private String cornerHint = "";
+        private boolean preferredHangul;
 
         Key(Context context) {
             super(context);
             hint.setTextAlign(Paint.Align.RIGHT);
         }
 
-        void setAlternates(String values, int color, BiConsumer<View, String> input) {
-            if (values.isEmpty()) return;
-            choices = values;
-            hint.setColor(color);
-            hint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 10,
-                    getResources().getDisplayMetrics()));
+        void setAlternates(String values, char hangul, int color, int cornerHintSp, BiConsumer<View, String> input) {
+            preferredHangul = hangul != 0;
+            choices = preferredHangul ? hangul + values : values;
+            if (choices.isEmpty()) return;
+            if (cornerHintSp > 0 && !values.isEmpty()) {
+                cornerHint = values.substring(0, 1);
+                hint.setColor(color);
+                hint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, cornerHintSp,
+                        getResources().getDisplayMetrics()));
+            }
             setAccessibilityDelegate(new AccessibilityDelegate() {
                 @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
                     super.onInitializeAccessibilityNodeInfo(host, info);
@@ -64,9 +70,9 @@ final class AlternateKeys {
 
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            if (choices.isEmpty()) return;
+            if (cornerHint.isEmpty()) return;
             float inset = 4 * getResources().getDisplayMetrics().density;
-            canvas.drawText(choices.substring(0, 1), getWidth() - getPaddingRight() - inset,
+            canvas.drawText(cornerHint, getWidth() - getPaddingRight() - inset,
                     getPaddingTop() + inset - hint.ascent(), hint);
         }
     }
@@ -77,8 +83,9 @@ final class AlternateKeys {
     private LinearLayout candidates;
     private Key anchor;
     private int selected, left, cellWidth;
+    private float gestureStart, gestureStep;
     private boolean reversed, drawn;
-    private int keyColor, ink, accent, onAccent;
+    private int hintFill, hintInk, selectedFill, selectedInk;
 
     AlternateKeys(View panel, BiConsumer<View, String> input) {
         this.panel = panel;
@@ -89,25 +96,30 @@ final class AlternateKeys {
         return view instanceof Key && !((Key) view).choices.isEmpty();
     }
 
-    boolean show(View view, int keyColor, int ink, int accent, int onAccent) {
+    boolean show(View view, float touchX, int hintFill, int hintInk, int accent, int onAccent) {
         if (!hasChoices(view) || !view.isAttachedToWindow()) return false;
         dismiss();
         anchor = (Key) view;
-        this.keyColor = keyColor;
-        this.ink = ink;
-        this.accent = accent;
-        this.onAccent = onAccent;
+        this.hintFill = hintFill;
+        this.hintInk = hintInk;
+        selectedFill = hintFill == accent ? onAccent : accent;
+        selectedInk = hintFill == accent ? accent : onAccent;
         int[] origin = new int[2], keyPosition = new int[2];
         panel.getLocationInWindow(origin);
         view.getLocationInWindow(keyPosition);
         int keyLeft = keyPosition[0] - origin[0];
         int count = anchor.choices.length();
-        cellWidth = Math.max(view.getWidth(), dp(38));
+        cellWidth = Math.min(Math.max(view.getWidth() + dp(10), dp(48)),
+                Math.max(1, panel.getWidth() / count));
         int width = count * cellWidth;
         int first = keyLeft + (view.getWidth() - cellWidth) / 2;
-        reversed = first + width > panel.getWidth();
+        reversed = !anchor.preferredHangul && first + width > panel.getWidth();
         left = reversed ? first - (count - 1) * cellWidth : first;
         left = Math.max(0, Math.min(left, panel.getWidth() - width));
+        gestureStart = touchX;
+        // At the right edge the choices still read left to right and fit the remaining drag.
+        gestureStep = Math.max(1f, Math.min(cellWidth,
+                (panel.getWidth() - touchX) / Math.max(1, count - 1)));
 
         candidates = new LinearLayout(view.getContext()) {
             @Override protected void dispatchDraw(Canvas canvas) {
@@ -124,14 +136,14 @@ final class AlternateKeys {
             TextView candidate = new TextView(view.getContext());
             int index = indexOf(i);
             candidate.setText(anchor.choices.substring(index, index + 1));
-            candidate.setTextSize(23);
+            candidate.setTextSize(25);
             candidate.setGravity(Gravity.CENTER);
             candidates.addView(candidate, new LinearLayout.LayoutParams(cellWidth, -1));
         }
         selected = 0;
         colorCandidates();
-        int height = Math.max(view.getHeight(), dp(40));
-        showPopup(candidates, width, height, origin[0] + left, keyPosition[1]);
+        int height = Math.max(view.getHeight() + dp(10), dp(52));
+        showPopup(candidates, width, height, origin[0] + left, keyPosition[1], hintFill);
         return true;
     }
 
@@ -143,10 +155,6 @@ final class AlternateKeys {
         hint.setTextSize(15);
         hint.setTextColor(textColor);
         hint.setGravity(Gravity.CENTER);
-        GradientDrawable face = new GradientDrawable();
-        face.setColor(color);
-        face.setCornerRadius(dp(7));
-        hint.setBackground(face);
         int[] origin = new int[2], position = new int[2];
         panel.getLocationInWindow(origin);
         key.getLocationInWindow(position);
@@ -154,11 +162,12 @@ final class AlternateKeys {
         if (width <= 0) return;
         int x = Math.max(origin[0], Math.min(position[0] + (key.getWidth() - width) / 2,
                 origin[0] + panel.getWidth() - width));
-        showPopup(hint, width, Math.max(key.getHeight(), dp(40)), x, position[1]);
+        showPopup(hint, width, Math.max(key.getHeight(), dp(40)), x, position[1], color);
     }
 
-    private void showPopup(View content, int width, int height, int x, int keyTop) {
+    private void showPopup(View content, int width, int height, int x, int keyTop, int color) {
         popup = new PopupWindow(content, width, height, false);
+        popup.setBackgroundDrawable(face(color));
         popup.setTouchable(false);
         popup.setElevation(dp(5));
         popup.setAnimationStyle(0);
@@ -168,7 +177,9 @@ final class AlternateKeys {
 
     void select(float x) {
         if (anchor == null) return;
-        int column = Math.max(0, Math.min((int) ((x - left) / cellWidth), anchor.choices.length() - 1));
+        int target = anchor.preferredHangul ? Math.round((x - gestureStart) / gestureStep)
+                : (int) ((x - left) / cellWidth);
+        int column = Math.max(0, Math.min(target, anchor.choices.length() - 1));
         int next = indexOf(column);
         if (selected == next) return;
         selected = next;
@@ -206,12 +217,16 @@ final class AlternateKeys {
         for (int i = 0; i < candidates.getChildCount(); i++) {
             TextView label = (TextView) candidates.getChildAt(i);
             boolean active = indexOf(i) == selected;
-            GradientDrawable face = new GradientDrawable();
-            face.setColor(active ? accent : keyColor);
-            face.setCornerRadius(dp(7));
-            label.setBackground(face);
-            label.setTextColor(active ? onAccent : ink);
+            label.setBackground(face(active ? selectedFill : hintFill));
+            label.setTextColor(active ? selectedInk : hintInk);
         }
+    }
+
+    private GradientDrawable face(int color) {
+        GradientDrawable fill = new GradientDrawable();
+        fill.setColor(color);
+        fill.setCornerRadius(dp(7));
+        return fill;
     }
 
     private int dp(int value) {

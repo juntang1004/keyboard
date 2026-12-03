@@ -6,14 +6,23 @@ import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.res.ColorStateList;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.drawable.ClipDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -22,7 +31,6 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
-import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -33,9 +41,13 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.function.IntConsumer;
+import java.util.function.IntFunction;
+
 public final class SettingsActivity extends Activity {
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
+    private static final int SAVE_TOUCH_HISTORY = 402;
     private static final String SCROLL = "scroll_y";
     private static final String[] THEMES = {
             KeyboardOptions.SYSTEM, KeyboardOptions.LIGHT, KeyboardOptions.DARK, KeyboardOptions.CONTRAST
@@ -51,7 +63,7 @@ public final class SettingsActivity extends Activity {
     private EditText sample;
     private TextView stateTitle;
     private Button setupAction, manageAction;
-    private Button clipboardEntry;
+    private Button galleryAccess;
 
     @Override protected void onCreate(Bundle state) {
         boolean dark = KeyboardOptions.isDark(this);
@@ -87,14 +99,18 @@ public final class SettingsActivity extends Activity {
         addStatus(page, contrast);
         addTest(page);
         addAppearance(page);
-        KeyGestureSettings.addTo(this, page, dark);
-        addFeedback(page);
-        new TypingSettings(this).addTo(page);
+        addEditing(page);
+        addCorrection(page);
+        addCalibration(page);
         addClipboardSettings(page);
         Button gallery = action(R.string.tt_icon_gallery, accent, surface);
         gallery.setId(R.id.tt_gallery_button);
         gallery.setOnClickListener(v -> showIconGallery(0));
         page.addView(gallery, full(16));
+        Button export = action(R.string.tt_export_touch_history, accent, surface);
+        export.setId(R.id.tt_export_touch_history_button);
+        export.setOnClickListener(v -> chooseTouchHistoryDestination());
+        page.addView(export, full(8));
         setContentView(scroll);
         frame.requestFocus();
         Object retained = getLastNonConfigurationInstance();
@@ -108,6 +124,26 @@ public final class SettingsActivity extends Activity {
             int position = state.getInt(SCROLL);
             scroll.post(() -> scroll.scrollTo(0, position));
             if (state.containsKey("gallery_scroll")) showIconGallery(state.getInt("gallery_scroll"));
+        }
+    }
+
+    private void chooseTouchHistoryDestination() {
+        Intent picker = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("text/csv")
+                .putExtra(Intent.EXTRA_TITLE, "tt-keyboard-touch-history.csv")
+                .putExtra(Intent.EXTRA_LOCAL_ONLY, true);
+        try {
+            startActivityForResult(picker, SAVE_TOUCH_HISTORY);
+        } catch (ActivityNotFoundException unavailable) {
+            Toast.makeText(this, R.string.tt_export_touch_picker_unavailable, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == SAVE_TOUCH_HISTORY && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            TouchHistoryExport.save(getApplicationContext(), data.getData());
         }
     }
 
@@ -148,7 +184,6 @@ public final class SettingsActivity extends Activity {
         super.onResume();
         updateStatus();
         AutoScreenshots.refresh(this);
-        refreshClipboardEntry();
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -279,7 +314,17 @@ public final class SettingsActivity extends Activity {
         manageAction = action(R.string.tt_manage, Color.WHITE, Color.TRANSPARENT);
         manageAction.setOnClickListener(v -> openSystemSettings());
         actions.addView(manageAction);
+        galleryAccess = action(R.string.tt_gallery_access, Color.WHITE, Color.TRANSPARENT);
+        galleryAccess.setId(R.id.tt_gallery_access_action);
+        galleryAccess.setOnClickListener(v -> AutoScreenshots.PermissionActivity.request(this));
+        boolean inline = getResources().getConfiguration().screenWidthDp >= 405
+                && getResources().getConfiguration().fontScale <= 1.05f;
+        if (inline) {
+            galleryAccess.setPadding(dp(8), dp(4), dp(8), dp(4));
+            actions.addView(galleryAccess);
+        }
         panel.addView(actions, full(12));
+        if (!inline) panel.addView(galleryAccess, new LinearLayout.LayoutParams(WRAP, WRAP));
         page.addView(panel, full(20));
     }
 
@@ -302,6 +347,7 @@ public final class SettingsActivity extends Activity {
         setupAction.setText(action);
         setupAction.setOnClickListener(enabled ? v -> imm.showInputMethodPicker() : v -> openSystemSettings());
         manageAction.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        galleryAccess.setVisibility(AutoScreenshots.hasPhotoAccess(this) ? View.GONE : View.VISIBLE);
     }
 
     private void openSystemSettings() {
@@ -349,152 +395,354 @@ public final class SettingsActivity extends Activity {
 
     private void addAppearance(LinearLayout page) {
         LinearLayout options = addSettingsGroup(page, R.string.tt_appearance);
-        LinearLayout height = row();
-        height.setMinimumHeight(dp(44));
-        icon(height, R.drawable.ic_height);
-        height.addView(label(R.string.tt_height, 16, ink, true), elastic());
-        TextView amount = label(R.string.tt_percent, 15, accent, true);
-        height.addView(amount);
-        options.addView(height);
-        SeekBar slider = new SeekBar(this);
-        slider.setId(R.id.tt_height_slider);
-        slider.setMin(KeyboardOptions.MIN_HEIGHT);
-        slider.setMax(KeyboardOptions.MAX_HEIGHT);
-        slider.setKeyProgressIncrement(1);
-        slider.setProgress(KeyboardOptions.heightPercent(this));
-        slider.setMinimumHeight(dp(48));
-        slider.setThumbTintList(ColorStateList.valueOf(accent));
-        slider.setProgressTintList(ColorStateList.valueOf(accent));
-        updateHeightLabel(amount, slider);
-        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
-                if (fromUser) KeyboardOptions.setHeightPercent(SettingsActivity.this, value);
-                updateHeightLabel(amount, bar);
-            }
-            @Override public void onStartTrackingTouch(SeekBar bar) {}
-            @Override public void onStopTrackingTouch(SeekBar bar) {}
+        settingsSlider(options, R.id.tt_height_slider, R.string.tt_height, KeyboardOptions.MIN_HEIGHT,
+                KeyboardOptions.MAX_HEIGHT, 1, KeyboardOptions.heightPercent(this), this::percent,
+                value -> KeyboardOptions.setHeightPercent(this, value), null);
+
+        LinearLayout numbers = settingRow(options, R.string.tt_number_row, null);
+        LinearLayout picker = numberHeightPicker();
+        numbers.addView(picker);
+        Switch visible = settingsSwitch(R.id.tt_number_switch, R.string.tt_number_row, KeyboardOptions.numberRow(this));
+        LinearLayout.LayoutParams visibilityParams = new LinearLayout.LayoutParams(WRAP, dp(48));
+        visibilityParams.setMarginStart(dp(10));
+        numbers.addView(visible, visibilityParams);
+        visible.setOnCheckedChangeListener((button, value) -> {
+            KeyboardOptions.setNumberRow(this, value);
+            picker.setVisibility(value ? View.VISIBLE : View.GONE);
         });
-        options.addView(slider, new LinearLayout.LayoutParams(MATCH, dp(48)));
-        divider(options);
+        numbers.setOnClickListener(v -> visible.toggle());
 
-        addSwitch(options, R.id.tt_number_switch, R.string.tt_number_row, R.drawable.ic_number_row,
-                KeyboardOptions.numberRow(this), (button, value) -> KeyboardOptions.setNumberRow(this, value));
-        divider(options);
-
-        Button theme = new Button(this);
-        theme.setId(R.id.tt_theme_button);
-        theme.setText(getString(R.string.tt_theme_choice, getString(THEME_LABELS[themeIndex()])));
-        theme.setTextSize(16);
-        theme.setTextColor(ink);
-        theme.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        theme.setAllCaps(false);
-        theme.setLetterSpacing(0f);
-        theme.setMinimumHeight(dp(56));
-        theme.setCompoundDrawablePadding(dp(12));
-        theme.setCompoundDrawablesRelativeWithIntrinsicBounds(getDrawable(R.drawable.ic_theme), null,
-                getDrawable(R.drawable.ic_next), null);
-        theme.setCompoundDrawableTintList(ColorStateList.valueOf(accent));
-        theme.setBackground(ripple(Color.TRANSPARENT, 8));
-        theme.setPadding(0, dp(4), 0, dp(4));
-        theme.setStateListAnimator(null);
-        theme.setOnClickListener(v -> pickTheme());
-        options.addView(theme, full(0));
-        divider(options);
-        Button toolbar = action(R.string.tt_toolbar_options, ink, surface);
-        toolbar.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        toolbar.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, getDrawable(R.drawable.ic_next), null);
-        toolbar.setCompoundDrawableTintList(ColorStateList.valueOf(accent));
-        toolbar.setOnClickListener(v -> startActivity(SettingsUi.intent(this, "toolbar")));
-        options.addView(toolbar, full(0));
+        switchRow(options, R.id.tt_alternate_hints_switch, R.string.tt_alternate_hints, 0,
+                KeyboardOptions.alternateHints(this), enabled -> KeyboardOptions.setAlternateHints(this, enabled));
+        navigationRow(options, R.id.tt_theme_button, R.string.tt_theme, null,
+                getString(THEME_LABELS[themeIndex()]), this::pickTheme);
+        Switch sound = switchRow(options, R.id.tt_sound_switch, R.string.tt_key_sound, 0, KeyboardOptions.keySound(this),
+                on -> {
+                    KeyboardOptions.setKeySound(this, on);
+                    if (on) KeyFeedback.playSound(this);
+                });
+        sound.setSoundEffectsEnabled(false);
+        settingsSlider(options, R.id.tt_vibration_strength_slider, R.string.tt_vibration_strength, 0, 100, 5,
+                KeyboardOptions.vibrationStrength(this), this::percent,
+                value -> KeyboardOptions.setVibrationStrength(this, value), () -> KeyFeedback.vibrate(this));
+        navigationRow(options, View.NO_ID, R.string.tt_toolbar_options, getString(R.string.tt_toolbar_summary),
+                null, () -> openSettings("toolbar"));
     }
 
-    private void addFeedback(LinearLayout page) {
-        LinearLayout group = addSettingsGroup(page, R.string.tt_key_feedback);
-        addSwitch(group, R.id.tt_sound_switch, R.string.tt_key_sound, R.drawable.ic_sound,
-                KeyboardOptions.keySound(this), (button, value) -> {
-                    KeyboardOptions.setKeySound(this, value);
-                    if (value) KeyFeedback.playSound(this);
-                });
-        group.findViewById(R.id.tt_sound_switch).setSoundEffectsEnabled(false);
-        divider(group);
-        LinearLayout header = row();
-        header.setMinimumHeight(dp(48));
-        icon(header, R.drawable.ic_vibration);
-        header.addView(label(R.string.tt_vibration_strength, 16, ink, true), elastic());
-        TextView amount = label(R.string.tt_percent, 15, accent, true);
-        header.addView(amount);
-        group.addView(header);
-
-        SeekBar strength = new SeekBar(this);
-        strength.setId(R.id.tt_vibration_strength_slider);
-        strength.setMax(100);
-        strength.setKeyProgressIncrement(5);
-        strength.setProgress(KeyboardOptions.vibrationStrength(this));
-        strength.setThumbTintList(ColorStateList.valueOf(accent));
-        strength.setProgressTintList(ColorStateList.valueOf(accent));
-        updateVibrationLabel(amount, strength);
-        strength.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            private boolean dragging;
-            @Override public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
-                updateVibrationLabel(amount, bar);
-                if (fromUser) {
-                    KeyboardOptions.setVibrationStrength(SettingsActivity.this, value);
-                    if (!dragging) KeyFeedback.vibrate(SettingsActivity.this);
-                }
-            }
-            @Override public void onStartTrackingTouch(SeekBar bar) { dragging = true; }
-            @Override public void onStopTrackingTouch(SeekBar bar) {
-                dragging = false;
-                KeyFeedback.vibrate(SettingsActivity.this);
-            }
+    private LinearLayout numberHeightPicker() {
+        LinearLayout picker = row();
+        picker.setVisibility(KeyboardOptions.numberRow(this) ? View.VISIBLE : View.GONE);
+        boolean dark = KeyboardOptions.isDark(this);
+        int fill = KeyboardOptions.highContrast(this) ? 0xff353045 : dark ? 0xff49406a : 0xffeee8ff;
+        InsetDrawable capsule = new InsetDrawable(
+                round(fill, 22, 0, 0), 0, dp(6), 0, dp(6));
+        picker.setBackground(capsule);
+        picker.setPadding(dp(3), 0, dp(3), 0);
+        TextView low = numberHeightButton(R.id.tt_number_height_low, R.string.tt_number_row_low);
+        TextView high = numberHeightButton(R.id.tt_number_height_high, R.string.tt_number_row_high);
+        Switch height = new Switch(this);
+        height.setId(R.id.tt_number_height_switch);
+        height.setContentDescription(getString(R.string.tt_number_row_height));
+        styleSwitch(height, dp(42), controlShape(border, dp(11), dp(42), dp(22)),
+                switchThumb(accent, 0, dp(22), dp(2), null));
+        height.setChecked(KeyboardOptions.tallNumberRow(this));
+        setNumberHeightLabels(low, high, height.isChecked());
+        height.setOnCheckedChangeListener((view, tall) -> {
+            KeyboardOptions.setTallNumberRow(this, tall);
+            setNumberHeightLabels(low, high, tall);
         });
-        group.addView(strength, new LinearLayout.LayoutParams(MATCH, dp(48)));
+        low.setOnClickListener(v -> height.setChecked(false));
+        high.setOnClickListener(v -> height.setChecked(true));
+        picker.addView(low, size(38, 48));
+        picker.addView(height, new LinearLayout.LayoutParams(WRAP, dp(48)));
+        picker.addView(high, size(38, 48));
+        return picker;
+    }
+
+    private TextView numberHeightButton(int id, int title) {
+        TextView button = label(title, 14, muted, false);
+        button.setId(id);
+        button.setGravity(Gravity.CENTER);
+        button.setMaxLines(1);
+        button.setFocusable(true);
+        button.setBackground(ripple(Color.TRANSPARENT, 8));
+        return button;
+    }
+
+    private void setNumberHeightLabels(TextView low, TextView high, boolean tall) {
+        low.setTypeface(Typeface.DEFAULT, tall ? Typeface.NORMAL : Typeface.BOLD);
+        high.setTypeface(Typeface.DEFAULT, tall ? Typeface.BOLD : Typeface.NORMAL);
+        low.setTextColor(tall ? muted : accent);
+        high.setTextColor(tall ? accent : muted);
+        low.setSelected(!tall);
+        high.setSelected(tall);
+    }
+
+    private void addEditing(LinearLayout page) {
+        LinearLayout options = addSettingsGroup(page, R.string.tt_editing);
+        switchRow(options, View.NO_ID, R.string.tt_resume_hangul, R.string.tt_resume_hangul_example,
+                KeyboardOptions.resumeHangul(this), on -> KeyboardOptions.setResumeHangul(this, on));
+        switchRow(options, View.NO_ID, R.string.tt_delete_hangul, R.string.tt_delete_hangul_example,
+                KeyboardOptions.deleteCommittedJamo(this), on -> KeyboardOptions.setDeleteCommittedJamo(this, on));
+        switchRow(options, View.NO_ID, R.string.tt_fast_delete, R.string.tt_fast_delete_summary,
+                KeyGestureOptions.fastDelete(this), on -> KeyGestureOptions.setFastDelete(this, on));
+        switchRow(options, View.NO_ID, R.string.tt_cursor_swipe, 0,
+                KeyGestureOptions.keyCursor(this), on -> KeyGestureOptions.setKeyCursor(this, on));
+        settingsSlider(options, View.NO_ID, R.string.tt_cursor_speed, 1, 20, 1, KeyGestureOptions.cursorSpeed10(this),
+                KeyGestureOptions::speedLabel, value -> KeyGestureOptions.setCursorSpeed10(this, value), null);
+        switchRow(options, R.id.tt_shift_selection_switch, R.string.tt_shift_selection,
+                R.string.tt_shift_selection_summary, KeyGestureOptions.shiftSelection(this),
+                on -> KeyGestureOptions.setShiftSelection(this, on));
+    }
+
+    private void addCorrection(LinearLayout page) {
+        LinearLayout options = addSettingsGroup(page, R.string.tt_home_correction);
+        switchRow(options, R.id.tt_home_suggestions_switch, R.string.tt_home_suggestions, 0,
+                TypingOptions.suggestions(this), on -> TypingOptions.setSuggestions(this, on));
+        switchRow(options, View.NO_ID, R.string.tt_learn_retyped_typos, 0,
+                LearnedTypos.enabled(this), on -> LearnedTypos.setEnabled(this, on));
+        int fill = KeyboardOptions.highContrast(this) ? 0xff2a2a2a : KeyboardOptions.isDark(this) ? 0xff342d45 : 0xffefebfa;
+        LinearLayout.LayoutParams learnedParams = full(0);
+        learnedParams.setMarginStart(dp(12));
+        learnedParams.bottomMargin = dp(8);
+        options.addView(learnedListButton(this, accent, fill, -1, () -> openSettings("typo_learned")), learnedParams);
+        navigationRow(options, R.id.tt_correction_entry, R.string.tt_home_auto_correction,
+                getString(R.string.tt_home_auto_correction_summary), null, () -> openSettings("typo_rules"));
+        switchRow(options, View.NO_ID, R.string.tt_home_spelling_suggestions, R.string.tt_spelling_suggestions_summary,
+                SpellBook.active(this), on -> SpellBook.setActive(this, on));
+        switchRow(options, View.NO_ID, R.string.tt_home_auto_spelling, R.string.tt_auto_spelling_summary,
+                SpellBook.automatic(this), on -> SpellBook.setAutomatic(this, on));
+        navigationRow(options, View.NO_ID, R.string.tt_home_spelling_list, null, null, () -> openSettings("spell"));
+    }
+
+    private void addCalibration(LinearLayout page) {
+        LinearLayout options = addSettingsGroup(page, R.string.tt_home_touch);
+        switchRow(options, View.NO_ID, R.string.tt_home_touch_enable, R.string.tt_home_touch_enable_summary,
+                TouchLearning.enabled(this), on -> TouchLearning.setEnabled(this, on));
+        navigationRow(options, R.id.tt_touch_calibrate_button, R.string.tt_home_touch_train,
+                getString(R.string.tt_home_touch_train_summary, Calib.SENTENCES.length), null, () -> openSettings("calib_train"));
+        navigationRow(options, View.NO_ID, R.string.tt_home_touch_results, null, null, () -> openSettings("calib_result"));
     }
 
     private void addClipboardSettings(LinearLayout page) {
-        clipboardEntry = action(R.string.tt_clipboard_title, ink, surface);
-        clipboardEntry.setId(R.id.tt_clipboard_entry);
-        clipboardEntry.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        clipboardEntry.setCompoundDrawablesRelativeWithIntrinsicBounds(getDrawable(R.drawable.ic_clipboard),
-                null, getDrawable(R.drawable.ic_next), null);
-        clipboardEntry.setCompoundDrawableTintList(ColorStateList.valueOf(accent));
-        clipboardEntry.setCompoundDrawablePadding(dp(12));
-        clipboardEntry.setOnClickListener(v -> startActivity(SettingsUi.intent(this, "clip")));
-        page.addView(clipboardEntry, full(16));
-        refreshClipboardEntry();
+        LinearLayout options = addSettingsGroup(page, R.string.tt_clipboard_title);
+        navigationRow(options, R.id.tt_clipboard_entry, R.string.tt_clipboard_manage,
+                null, null, () -> openSettings("clip"));
     }
 
-    private void refreshClipboardEntry() {
-        if (clipboardEntry != null) clipboardEntry.setText(ImageClipboardSettings.enabled(this)
-                ? R.string.tt_clipboard_entry_on : R.string.tt_clipboard_entry_off);
+    private void openSettings(String route) {
+        startActivity(SettingsUi.intent(this, route));
     }
 
-    private void updateVibrationLabel(TextView amount, SeekBar bar) {
-        amount.setText(getString(R.string.tt_percent, bar.getProgress()));
-        bar.setContentDescription(getString(R.string.tt_vibration_value, bar.getProgress()));
+    private LinearLayout settingRow(LinearLayout group, int title, String description) {
+        return settingRow(group, title, description, 1);
     }
 
-    private Switch addSwitch(LinearLayout group, int id, int label, int icon, boolean checked,
-                           CompoundButton.OnCheckedChangeListener listener) {
-        Switch toggle = new Switch(this);
-        toggle.setId(id);
-        toggle.setText(label);
-        toggle.setTextSize(16);
-        toggle.setTextColor(ink);
-        toggle.setMinimumHeight(dp(56));
-        toggle.setCompoundDrawablePadding(dp(12));
-        toggle.setCompoundDrawablesRelativeWithIntrinsicBounds(getDrawable(icon), null, null, null);
-        toggle.setCompoundDrawableTintList(ColorStateList.valueOf(accent));
-        toggle.setSwitchPadding(dp(8));
-        toggle.setChecked(checked);
-        toggle.setOnCheckedChangeListener(listener);
-        group.addView(toggle, full(0));
+    private LinearLayout settingRow(LinearLayout group, int title, String description, int descriptionLines) {
+        if (group.getChildCount() > 0) divider(group);
+        LinearLayout row = row();
+        row.setMinimumHeight(dp(50));
+        row.setPadding(0, dp(5), 0, dp(5));
+        LinearLayout labels = column();
+        labels.addView(label(title, 16, ink, true));
+        if (description != null) {
+            TextView summary = label(title, 13, muted, false);
+            summary.setText(description);
+            summary.setMaxLines(descriptionLines);
+            summary.setEllipsize(TextUtils.TruncateAt.END);
+            labels.addView(summary, full(2));
+        }
+        row.addView(labels, elastic());
+        group.addView(row, full(0));
+        return row;
+    }
+
+    private LinearLayout navigationRow(LinearLayout group, int id, int title, String description, String value, Runnable open) {
+        LinearLayout row = settingRow(group, title, description);
+        row.setId(id);
+        if (value != null) {
+            TextView status = label(title, 13, muted, false);
+            status.setText(value);
+            status.setMaxLines(1);
+            row.addView(status);
+        }
+        row.setBackground(ripple(Color.TRANSPARENT, 8));
+        row.setFocusable(true);
+        row.setOnClickListener(v -> open.run());
+        return row;
+    }
+
+    private Switch switchRow(LinearLayout group, int id, int title, int description, boolean checked, SettingsUi.Bool change) {
+        LinearLayout row = settingRow(group, title, description == 0 ? null : getString(description), 2);
+        Switch toggle = settingsSwitch(id, title, checked);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(WRAP, dp(48));
+        params.setMarginStart(dp(8));
+        row.addView(toggle, params);
+        row.setOnClickListener(v -> toggle.toggle());
+        toggle.setOnCheckedChangeListener((view, on) -> change.set(on));
         return toggle;
     }
 
-    private void updateHeightLabel(TextView value, SeekBar bar) {
-        value.setText(getString(R.string.tt_percent, bar.getProgress()));
-        bar.setContentDescription(getString(R.string.tt_height_value, bar.getProgress()));
+    private Switch settingsSwitch(int id, int title, boolean checked) {
+        Switch toggle = styledSwitch(this, checked, accent, surface, muted);
+        toggle.setId(id);
+        toggle.setContentDescription(getString(title));
+        return toggle;
+    }
+
+    static Switch styledSwitch(android.content.Context context, boolean checked, int accent, int surface, int muted) {
+        Switch toggle = new Switch(context);
+        float density = context.getResources().getDisplayMetrics().density;
+        int width = Math.round(56 * density), height = Math.round(32 * density), inset = Math.round(4 * density);
+        GradientDrawable off = controlShape(surface, height / 2, width, height);
+        off.setStroke(Math.round(1.5f * density), muted);
+        StateListDrawable track = checkedDrawable(controlShape(accent, height / 2, width, height), off);
+        StateListDrawable thumb = checkedDrawable(
+                switchThumb(surface, accent, height, inset, true),
+                switchThumb(muted, surface, height, inset, false));
+        styleSwitch(toggle, width, track, thumb);
+        toggle.setMinimumHeight(Math.round(48 * density));
+        toggle.setChecked(checked);
+        return toggle;
+    }
+
+    private static void styleSwitch(Switch toggle, int width, Drawable track, Drawable thumb) {
+        toggle.setSwitchMinWidth(width);
+        toggle.setSplitTrack(false);
+        toggle.setShowText(false);
+        toggle.setTrackTintList(null);
+        toggle.setThumbTintList(null);
+        toggle.setTrackDrawable(track);
+        toggle.setThumbDrawable(thumb);
+    }
+
+    private static StateListDrawable checkedDrawable(Drawable on, Drawable off) {
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_checked}, on);
+        states.addState(new int[0], off);
+        return states;
+    }
+
+    private static Drawable switchThumb(int fill, int mark, int extent, int inset, Boolean checked) {
+        GradientDrawable circle = new GradientDrawable() {
+            private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+            @Override public void draw(Canvas canvas) {
+                Rect bounds = getBounds();
+                float x = bounds.exactCenterX(), y = bounds.exactCenterY();
+                float radius = Math.min(bounds.width(), bounds.height()) / 2f - inset;
+                pen.setColor(fill);
+                canvas.drawCircle(x, y, radius, pen);
+                if (checked == null) return;
+                float unit = radius / 12f;
+                pen.setColor(mark);
+                pen.setStrokeWidth(2 * unit);
+                pen.setStrokeCap(Paint.Cap.ROUND);
+                if (checked) {
+                    canvas.drawLine(x - 5 * unit, y, x - unit, y + 4 * unit, pen);
+                    canvas.drawLine(x - unit, y + 4 * unit, x + 5 * unit, y - 3 * unit, pen);
+                } else {
+                    canvas.drawLine(x - 4 * unit, y, x + 4 * unit, y, pen);
+                }
+            }
+        };
+        circle.setSize(extent, extent);
+        return circle;
+    }
+
+    private static GradientDrawable controlShape(int fill, int radius, int width, int height) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(fill);
+        shape.setCornerRadius(radius);
+        shape.setSize(width, height);
+        return shape;
+    }
+
+    static View learnedListButton(android.content.Context context, int accent, int fill, int count, Runnable open) {
+        float density = context.getResources().getDisplayMetrics().density;
+        int inset = Math.round(12 * density);
+        LinearLayout button = new LinearLayout(context);
+        button.setGravity(Gravity.CENTER_VERTICAL);
+        button.setPaddingRelative(inset, 0, inset, 0);
+        button.setMinimumHeight(Math.round(44 * density));
+        GradientDrawable shape = controlShape(fill, inset, 0, 0);
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x336e60a0), shape, null));
+        TextView title = new TextView(context);
+        title.setText(R.string.tt_home_learned_typos);
+        title.setTextColor(accent);
+        title.setTextSize(14);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        button.addView(title, new LinearLayout.LayoutParams(0, WRAP, 1));
+        TextView arrow = new TextView(context);
+        arrow.setText(count < 0 ? "›" : count + "개   ›");
+        arrow.setTextColor(accent);
+        arrow.setTextSize(count < 0 ? 20 : 13);
+        arrow.setPaddingRelative(Math.round(6 * density), 0, 0, 0);
+        arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        button.addView(arrow, new LinearLayout.LayoutParams(WRAP, WRAP));
+        button.setFocusable(true);
+        button.setOnClickListener(v -> open.run());
+        return button;
+    }
+
+    private void settingsSlider(LinearLayout group, int id, int title, int min, int max, int step, int value,
+                                IntFunction<String> format, IntConsumer save, Runnable preview) {
+        LinearLayout header = settingRow(group, title, null);
+        TextView amount = label(title, 15, accent, true);
+        header.addView(amount);
+        SeekBar slider = new SeekBar(this);
+        slider.setId(id);
+        slider.setMin(min);
+        slider.setMax(max);
+        slider.setKeyProgressIncrement(step);
+        int trackHeight = dp(8), thumbSize = dp(24);
+        GradientDrawable remaining = controlShape(border, trackHeight / 2, 0, trackHeight);
+        GradientDrawable filled = controlShape(accent, trackHeight / 2, 0, trackHeight);
+        LayerDrawable track = new LayerDrawable(new Drawable[]{
+                remaining, new ClipDrawable(filled, Gravity.START, ClipDrawable.HORIZONTAL)
+        });
+        track.setId(0, android.R.id.background);
+        track.setId(1, android.R.id.progress);
+        for (int layer = 0; layer < 2; layer++) {
+            track.setLayerHeight(layer, trackHeight);
+            track.setLayerGravity(layer, Gravity.FILL_HORIZONTAL | Gravity.CENTER_VERTICAL);
+        }
+        slider.setProgressDrawable(track);
+        slider.setProgressTintList(ColorStateList.valueOf(accent));
+        slider.setProgressBackgroundTintList(ColorStateList.valueOf(border));
+        slider.setSplitTrack(false);
+        GradientDrawable thumb = controlShape(accent, thumbSize / 2, thumbSize, thumbSize);
+        thumb.setStroke(dp(2), surface);
+        slider.setThumb(thumb);
+        slider.setThumbOffset(thumbSize / 2);
+        slider.setProgress(value);
+        amount.setText(format.apply(value));
+        slider.setContentDescription(getString(title) + " " + format.apply(value));
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            private boolean dragging;
+
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                String formatted = format.apply(progress);
+                amount.setText(formatted);
+                bar.setContentDescription(getString(title) + " " + formatted);
+                if (fromUser) {
+                    save.accept(progress);
+                    if (preview != null && !dragging) preview.run();
+                }
+            }
+
+            @Override public void onStartTrackingTouch(SeekBar bar) { dragging = true; }
+
+            @Override public void onStopTrackingTouch(SeekBar bar) {
+                dragging = false;
+                if (preview != null) preview.run();
+            }
+        });
+        group.addView(slider, new LinearLayout.LayoutParams(MATCH, dp(44)));
+    }
+
+    private String percent(int value) {
+        return getString(R.string.tt_percent, value);
     }
 
     private int themeIndex() {
@@ -523,16 +771,6 @@ public final class SettingsActivity extends Activity {
 
     private void heading(View view) {
         if (Build.VERSION.SDK_INT >= 28) view.setAccessibilityHeading(true);
-    }
-
-    private void icon(LinearLayout row, int resource) {
-        ImageView icon = new ImageView(this);
-        icon.setImageResource(resource);
-        icon.setImageTintList(ColorStateList.valueOf(accent));
-        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams params = size(24, 24);
-        params.setMarginEnd(dp(12));
-        row.addView(icon, params);
     }
 
     private Button action(int resource, int textColor, int background) {

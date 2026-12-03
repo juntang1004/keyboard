@@ -48,11 +48,7 @@ final class TouchPointers {
     /** Ext.repeat[0] delay when fast_delete is off. */
     static final long SLOW_DELETE_MS = 120;
 
-    static long alternateHoldDelayMillis() {
-        return ViewConfiguration.getLongPressTimeout() - 30L;
-    }
-
-    static long shiftSelectionDelayMillis() {
+    static long popupHoldDelayMillis() {
         return ViewConfiguration.getLongPressTimeout() / 2L;
     }
 
@@ -77,6 +73,7 @@ final class TouchPointers {
                     || !panel.isAttachedToWindow() || !panel.isShown() || panel.training()) return;
             if (!consumed && "@shift".equals(cell.key) && panel.canSelectByDrag()) {
                 selectionShift = selectionFinger = this;
+                selectionChanged = false;
                 consumed = gesture = true;
                 drag.activate();
                 panel.showSelectionHint(cell.view);
@@ -106,7 +103,7 @@ final class TouchPointers {
             }
             boolean keypadArrow = "@left".equals(key) || "@right".equals(key);
             if (!keypadArrow) {
-                if (!consumed) choosingAlternate = panel.openAlternates(cell.view);
+                if (!consumed) choosingAlternate = panel.openAlternates(cell.view, x);
                 return;
             }
             boolean first = !consumed;
@@ -173,6 +170,9 @@ final class TouchPointers {
     private final SparseArray<Press> active = new SparseArray<>();
     private final ArrayDeque<Press> order = new ArrayDeque<>();
     private Press selectionShift, selectionFinger;
+    private boolean selectionChanged;
+
+    void selectionMoved() { if (selectionShift != null) selectionChanged = true; }
 
     TouchPointers(KeyboardPanel panel) {
         this.panel = panel;
@@ -261,8 +261,9 @@ final class TouchPointers {
                 }
             }
         } else {
-            long delay = "@shift".equals(cell.key) && panel.canSelectByDrag() ? shiftSelectionDelayMillis()
-                    : AlternateKeys.hasChoices(cell.view) ? alternateHoldDelayMillis() : ViewConfiguration.getLongPressTimeout();
+            boolean opensPopup = ("@shift".equals(cell.key) && panel.canSelectByDrag())
+                    || AlternateKeys.hasChoices(cell.view);
+            long delay = opensPopup ? popupHoldDelayMillis() : ViewConfiguration.getLongPressTimeout();
             panel.postDelayed(press, delay);
         }
     }
@@ -276,6 +277,7 @@ final class TouchPointers {
         if (!p.keyCursor && Math.max(ax, ay) > 12 * density) panel.removeCallbacks(p);
         int[] steps = p.drag.move2D(x, y, time, keyboardWidth(), keyAreaHeight(), 28 * density,
                 KeyGestureOptions.cursorSpeed(context()));
+        if (selecting && (steps[0] != 0 || steps[1] != 0)) selectionChanged = true;
         if (!p.keyCursor && p.drag.active()) {
             p.keyCursor = true;
             p.consumed = true;
@@ -322,6 +324,18 @@ final class TouchPointers {
     }
 
     private void release(int id, Press p, boolean cancelled) {
+        Press other = p == selectionShift ? selectionFinger : p == selectionFinger ? p : null;
+        if (!cancelled && !selectionChanged && other != null && other != selectionShift
+                && other.cell.letter >= 0 && !other.cancelled) {
+            // A Shift + letter chord is typing, even if the selection hint already appeared.
+            Press shift = selectionShift;
+            cancelSelection();
+            shift.consumed = panel.shiftAlreadyOn();
+            shift.endGesture();
+            other.consumed = false;
+            other.endGesture();
+            order.addLast(other);
+        }
         boolean finishSelection = p == selectionShift;
         if (finishSelection) {
             if (selectionFinger != null) selectionFinger.endGesture();

@@ -297,7 +297,7 @@ public class KeyboardFieldLayoutTest {
                 showAt(EditorPolicy.Page.KOREAN, width, height);
                 int[] reference = rowEdges();
                 if (width < height && percent <= 100) {
-                    assertEquals(38, panel.getChildAt(0).getHeight());
+                    assertEquals(36, panel.getChildAt(0).getHeight());
                     assertEquals("reference typing row pitch (mdpi)",
                             54.5 * percent / 100.0, panel.getChildAt(1).getHeight(), 1.0);
                 }
@@ -460,7 +460,7 @@ public class KeyboardFieldLayoutTest {
             long down = SystemClock.uptimeMillis();
             requests.clear();
             sendMotion(panel, down, MotionEvent.ACTION_DOWN, x, y);
-            clock.idleFor(TouchPointers.alternateHoldDelayMillis(), TimeUnit.MILLISECONDS);
+            clock.idleFor(TouchPointers.popupHoldDelayMillis(), TimeUnit.MILLISECONDS);
             drawAlternatePopup();
             assertTrue(requests.isEmpty());
             if ("ㅊ".equals(glyph)) {
@@ -470,6 +470,41 @@ public class KeyboardFieldLayoutTest {
             sendMotion(panel, down, "ㅌ".equals(glyph) ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_UP, x, y);
             assertEquals("ㅌ".equals(glyph) ? Collections.emptyList()
                     : Collections.singletonList("ㅊ".equals(glyph) ? "`" : "!"), requests);
+        }
+    }
+
+    @Test public void hangulAlternatesDefaultToShiftedLettersAndSlideRightForSymbols() {
+        KeyboardOptions.setNumberRow(activity.get(), true);
+        showAt(EditorPolicy.Page.KOREAN, 360, 740);
+        ShadowLooper clock = Shadows.shadowOf(Looper.getMainLooper());
+        String keys = "ㅂㅈㄷㄱㅅㅐㅔ", preferred = "ㅃㅉㄸㄲㅆㅒㅖ", symbols = "%=&·*<>";
+        for (int i = 0; i < keys.length(); i++) {
+            for (boolean swipeRight : new boolean[]{false, true}) {
+                clock.idle();
+                measure(360, 740);
+                String glyph = keys.substring(i, i + 1);
+                View view = find(panel, glyph);
+                Rect bounds = new Rect();
+                view.getDrawingRect(bounds);
+                panel.offsetDescendantRectToMyCoords(view, bounds);
+                float x = bounds.exactCenterX(), y = bounds.exactCenterY();
+                assertEquals(glyph, panel.cellAt(x, y).key);
+                requests.clear();
+                long down = SystemClock.uptimeMillis();
+                sendMotion(panel, down, MotionEvent.ACTION_DOWN, x, y);
+                clock.idleFor(TouchPointers.popupHoldDelayMillis(), TimeUnit.MILLISECONDS);
+                assertNotNull(glyph + ", swipe=" + swipeRight, alternatePopup());
+                drawAlternatePopup();
+                ViewGroup choices = (ViewGroup) alternatePopup().getContentView();
+                assertEquals(preferred.substring(i, i + 1), ((TextView) choices.getChildAt(0)).getText().toString());
+                assertEquals(symbols.substring(i, i + 1), ((TextView) choices.getChildAt(1)).getText().toString());
+                assertTrue(requests.isEmpty());
+                float end = swipeRight ? Math.min(x + 34, panel.getWidth() - 1) : x;
+                if (swipeRight) sendMotion(panel, down, MotionEvent.ACTION_MOVE, end, y);
+                sendMotion(panel, down, MotionEvent.ACTION_UP, end, y);
+                String expected = (swipeRight ? symbols : preferred).substring(i, i + 1);
+                assertEquals(Collections.singletonList(expected), requests);
+            }
         }
     }
 
@@ -486,7 +521,7 @@ public class KeyboardFieldLayoutTest {
         panel.offsetDescendantRectToMyCoords(key, bounds);
         float x = bounds.exactCenterX(), y = bounds.exactCenterY();
         ShadowLooper clock = Shadows.shadowOf(Looper.getMainLooper());
-        long delay = TouchPointers.alternateHoldDelayMillis();
+        long delay = android.view.ViewConfiguration.getLongPressTimeout() / 2L;
 
         long down = SystemClock.uptimeMillis();
         sendMotion(panel, down, MotionEvent.ACTION_DOWN, x, y);
@@ -537,8 +572,12 @@ public class KeyboardFieldLayoutTest {
                 View key = find(panel, String.valueOf(glyph));
                 assertTrue(key.performAccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, null));
             }
-            assertEquals(Arrays.asList("%", "=", "&", "·", "*", "_", "+", "-", "<", ">",
-                    "!", "@", "#", ":", ";", "^", "♡", ".", ","), requests);
+            List<String> defaults = new ArrayList<>(Arrays.asList("%", "=", "&", "·", "*", "_", "+", "-", "<", ">",
+                    "!", "@", "#", ":", ";", "^", "♡", ".", ","));
+            if (korean) {
+                for (int i = 0; i < 10; i++) defaults.set(i, "ㅃㅉㄸㄲㅆ_+-ㅒㅖ".substring(i, i + 1));
+            }
+            assertEquals(defaults, requests);
         }
     }
 
@@ -559,15 +598,8 @@ public class KeyboardFieldLayoutTest {
         assertEquals(Collections.singletonList("ㅁ"), requests);
     }
 
-    @Test public void shiftAndEmojiTabsUseTheSameLightSelectionColor() {
+    @Test public void emojiTabsJoinTheToolbarColoredBodyAndInactiveTabsAreWhite() {
         KeyboardOptions.setTheme(activity.get(), KeyboardOptions.LIGHT);
-        panel.show(EditorPolicy.Page.KOREAN, true, false, "완료", false);
-        measure(360, 740);
-        View shift = find(panel, "쌍자음 전환, 한 번 켜짐");
-        RippleDrawable shiftFace = (RippleDrawable) ((InsetDrawable) shift.getBackground()).getDrawable();
-        int shiftColor = ((GradientDrawable) shiftFace.getDrawable(0)).getColor().getDefaultColor();
-        assertEquals(0xffdcd3f7, shiftColor);
-
         showAt(EditorPolicy.Page.EMOJI, 360, 740);
         View keyboard = find(panel, "이모지 닫기");
         assertTrue(keyboard instanceof ImageButton);
@@ -576,9 +608,48 @@ public class KeyboardFieldLayoutTest {
         assertTrue(recent.performClick());
         assertTrue(recent.isSelected());
         RippleDrawable emojiFace = (RippleDrawable) recent.getBackground();
-        assertEquals(shiftColor, ((GradientDrawable) emojiFace.getDrawable(0)).getColor().getDefaultColor());
+        View stripBackground = (View) ((View) recent.getParent().getParent()).getParent();
+        int categoryColor = ((android.graphics.drawable.ColorDrawable) stripBackground.getBackground()).getColor();
+        assertEquals(android.graphics.Color.WHITE, categoryColor);
+        int bodyColor = ((android.graphics.drawable.ColorDrawable) panel.getBackground()).getColor();
+        View content = (View) stripBackground.getParent();
+        int connectedColor = ((android.graphics.drawable.ColorDrawable) content.getBackground()).getColor();
+        assertEquals(bodyColor, connectedColor);
+        assertEquals(bodyColor, ((GradientDrawable) emojiFace.getDrawable(0)).getColor().getDefaultColor());
+        View animals = find(panel, "동물·자연");
+        assertTrue(animals.performClick());
+        assertTrue(animals.isSelected());
+        assertFalse(recent.isSelected());
+        assertEquals(android.graphics.Color.BLACK, ((ImageButton) recent).getImageTintList().getDefaultColor());
+        RippleDrawable animalFace = (RippleDrawable) animals.getBackground();
+        GradientDrawable fill = (GradientDrawable) animalFace.getDrawable(0);
+        assertEquals(connectedColor, fill.getColor().getDefaultColor());
+        assertEquals(0f, fill.getCornerRadii()[4], 0f);
+        assertEquals(0f, fill.getCornerRadii()[6], 0f);
         assertTrue(keyboard.performClick());
         assertEquals(Collections.singletonList("@emoji"), requests);
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void recentEmojiKeepsSixtyFourDistinctSelectionsAcrossOpeningThePanel() {
+        var prefs = activity.get().getSharedPreferences("tt_emoji", android.content.Context.MODE_PRIVATE);
+        prefs.edit().remove("recent").apply();
+        panel.setPrivateField(false);
+        showAt(EditorPolicy.Page.EMOJI, 360, 740);
+        GridView grid = findGrid(panel);
+        assertTrue(grid.getCount() > 64);
+        Object first = grid.getItemAtPosition(0);
+        Object newest = grid.getItemAtPosition(64);
+        View cell = grid.getChildAt(0);
+        assertNotNull(cell);
+        for (int i = 0; i <= 64; i++) assertTrue(grid.performItemClick(cell, i, i));
+        assertEquals(64, prefs.getString("recent", "").split("\n").length);
+        showAt(EditorPolicy.Page.KOREAN, 360, 740);
+        showAt(EditorPolicy.Page.EMOJI, 360, 740);
+        GridView recent = findGrid(panel);
+        assertEquals(64, recent.getCount());
+        assertEquals(newest, recent.getItemAtPosition(0));
+        for (int i = 0; i < recent.getCount(); i++) assertNotEquals(first, recent.getItemAtPosition(i));
     }
 
     private PopupWindow alternatePopup() {

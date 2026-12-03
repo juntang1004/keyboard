@@ -16,7 +16,7 @@ final class TouchHistory {
         Source(char code) { this.code = code; }
     }
 
-    static final int LIMIT = 4000;
+    static final int LIMIT = 100_000;
 
     private TouchHistory() {}
 
@@ -29,6 +29,7 @@ final class TouchHistory {
         Calib.Geo g = TouchGeometry.geo();
         float dx = (x - r.centerX()) / g.uw, dy = (y - r.centerY()) / g.uh;
         String want = TouchGeometry.calibId(intended), pressed = TouchGeometry.calibId(actual);
+        if (!want.equals(pressed) && !Calib.nearError(want, dx, dy)) return false;
         if (source == Source.CORRECTION) {
             // Calib.addLearned: 오타 교정에서 찾은 오타는 F 기록으로 바로 저장
             Calib.addLearned(c, Collections.singletonList(new Calib.Learned(want, pressed, dx, dy, !want.equals(pressed))));
@@ -38,7 +39,7 @@ final class TouchHistory {
         return true;
     }
 
-    static int size(Context c) { Calib.load(c); return Calib.samples.size(); }
+    static int size(Context c) { Calib.loadHistory(c); return Calib.samples.size(); }
 
     /** Calib.pickIme (Ext.nearestKey). -1 when calibration is off or unused. */
     static synchronized int pickCurrent(Context c, EditorPolicy.Page page, boolean landscape, float x, float y) {

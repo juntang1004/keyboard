@@ -17,6 +17,12 @@
     <string name="tt_manage">입력기 관리</string>
     <string name="tt_input_test">입력 테스트</string>
     <string name="tt_icon_gallery">기능 아이콘 미리보기</string>
+    <item type="id" name="tt_export_touch_history_button"/>
+    <string name="tt_export_touch_history">입력기록 다운</string>
+    <string name="tt_export_touch_picker_unavailable">파일 저장 화면을 열 수 없어요.</string>
+    <string name="tt_export_touch_history_saved">터치 기록 %1$,d건을 저장했어요.</string>
+    <string name="tt_export_touch_history_empty">저장된 터치 기록이 없어요.</string>
+    <string name="tt_export_touch_history_failed">터치 기록을 저장하지 못했어요.</string>
     <string name="tt_gear_art">설정</string>
     <string name="tt_cursor_art">커서 제스처</string>
     <string name="tt_spell_art">맞춤법</string>
@@ -26,26 +32,66 @@
     <string name="tt_percent">%1$d%%</string>
     <string name="tt_height_value">자판 높이 %1$d%%</string>
     <string name="tt_number_row">숫자줄 표시</string>
-    <string name="tt_key_feedback">키 입력 반응</string>
+    <string name="tt_number_row_height">숫자줄 높이</string>
+    <string name="tt_number_row_low">낮음</string>
+    <string name="tt_number_row_high">높음</string>
+    <item type="id" name="tt_alternate_hints_switch"/>
+    <string name="tt_alternate_hints">키 위 특수문자 표시</string>
     <string name="tt_clip_paste_unavailable">이 입력칸에 붙여넣을 수 없어요.</string>
     <string name="tt_clipboard_title">클립보드</string>
-    <string name="tt_clipboard_entry_on">클립보드 · 복사 기록 켜짐</string>
-    <string name="tt_clipboard_entry_off">클립보드 · 꺼짐</string>
+    <string name="tt_clipboard_manage">복사 기록 관리</string>
     <item type="id" name="tt_clipboard_entry"/>
-    <string name="tt_toolbar_options">툴바 버튼</string>
+    <string name="tt_toolbar_options">툴바 설정</string>
+    <string name="tt_toolbar_summary">툴바에 올릴 기능들을 선택합니다</string>
     <string name="tt_key_sound">입력 소리</string>
     <string name="tt_vibration_strength">진동 세기</string>
     <string name="tt_vibration_value">진동 세기 %1$d%%</string>
-    <string name="tt_theme">테마</string>
-    <string name="tt_theme_choice">테마 · %1$s</string>
+    <string name="tt_theme">테마 · 색상</string>
     <string name="tt_theme_system">시스템 설정</string>
     <string name="tt_theme_light">라이트</string>
     <string name="tt_theme_dark">다크</string>
     <string name="tt_theme_contrast">고대비</string>
+    <string name="tt_editing">입력 · 지우기</string>
+    <string name="tt_resume_hangul">앞글자 이어쓰기</string>
+    <string name="tt_resume_hangul_example">이미 쓴 ‘가’ 뒤에 커서를 놓고 ㄴ을 누르면 ‘간’이 돼요.</string>
+    <string name="tt_delete_hangul">완성 한글 자모 단위로 지우기</string>
+    <string name="tt_delete_hangul_example">이미 쓴 ‘간’ 뒤에서 한 번 지우면 받침만 빠져 ‘가’가 돼요.</string>
+    <string name="tt_fast_delete">빠른 지우기</string>
+    <string name="tt_fast_delete_summary">길게 눌러 글자 → 단어 → 전체 지우기</string>
+    <string name="tt_cursor_swipe">자판을 밀어 커서 이동</string>
+    <string name="tt_cursor_speed">커서 이동 속도</string>
+    <string name="tt_shift_selection">쉬프트 꾹 눌러 선택</string>
+    <string name="tt_shift_selection_summary">쉬프트를 누른 채 자판을 밀거나\n화면을 터치해 글을 선택</string>
+    <string name="tt_home_correction">오타 · 맞춤법</string>
+    <string name="tt_home_suggestions">오타 자동 교정 제안</string>
+    <string name="tt_space_neighbor_correction">스페이스 인접 키 오타 교정</string>
+    <string name="tt_space_neighbor_description">스페이스 대신 누른 ㅊ·ㅍ·ㅠ·ㅜ를 문맥과 터치 위치로 교정해요. ㅜ·ㅠ가 앞말의 받침까지 바꾼 경우도 확인해요.</string>
+    <string name="tt_learn_retyped_typos">지우고 다시 친 오타 수집</string>
+    <string name="tt_home_auto_correction">자동 교정 목록</string>
+    <string name="tt_home_auto_correction_summary">내 교정과 기본 규칙 관리</string>
+    <string name="tt_home_learned_typos">자동 수집된 오타 목록</string>
+    <string name="tt_home_spelling_suggestions">맞춤법 제안</string>
+    <string name="tt_spelling_suggestions_summary">툴바에 바꿀 맞춤법을 보여줍니다.</string>
+    <string name="tt_home_auto_spelling">맞춤법 자동 교정</string>
+    <string name="tt_auto_spelling_summary">스페이스나 엔터를 누를 때\n제안된 맞춤법으로 자동 교정합니다.</string>
+    <string name="tt_home_spelling_list">맞춤법 목록</string>
+    <string name="tt_home_touch">터치 보정</string>
+    <string name="tt_home_touch_enable">터치 보정 사용</string>
+    <string name="tt_home_touch_enable_summary">학습하거나 직접 조절한 범위 적용</string>
+    <string name="tt_home_touch_train">따라 쓰기로 학습</string>
+    <string name="tt_home_touch_train_summary">%1$d개 문장으로 키 누르는 위치 학습</string>
+    <string name="tt_home_touch_results">터치 학습 결과보기 · 터치 인식범위 설정</string>
     <string name="tt_open_settings_unavailable">이 기기에서 입력기 관리 화면을 열 수 없습니다.</string>
     <item type="id" name="tt_test_field"/>
     <item type="id" name="tt_height_slider"/>
     <item type="id" name="tt_number_switch"/>
+    <item type="id" name="tt_number_height_switch"/>
+    <item type="id" name="tt_number_height_low"/>
+    <item type="id" name="tt_number_height_high"/>
+    <item type="id" name="tt_home_suggestions_switch"/>
+    <item type="id" name="tt_shift_selection_switch"/>
+    <item type="id" name="tt_gallery_access_action"/>
+    <string name="tt_gallery_access">갤러리 접근 권한</string>
     <item type="id" name="tt_sound_switch"/>
     <item type="id" name="tt_vibration_strength_slider"/>
     <item type="id" name="tt_theme_button"/>

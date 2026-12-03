@@ -236,6 +236,7 @@ final class ImageClipboardController {
 
     private boolean editorSupportsTools(EditorInfo info) {
         return info != null && (EditorPolicy.allowsTypingAssistance(info.inputType, info.imeOptions)
+                || EditorPolicy.allowsSearchClipboard(info)
                 || Calib.trainingFor(svc, info));
     }
 
@@ -346,9 +347,9 @@ final class ImageClipboardController {
         if (destroyed) return;
         MixedClips.Item image = null;
         List<MixedClips.Item> entries = MixedClips.items(svc);
-        if (!sensitiveClip && !entries.isEmpty()) {
+        if (!entries.isEmpty()) {
             MixedClips.Item first = entries.get(0);
-            if (first.image && (primaryTime > 0 || first.screenshot)
+            if (first.image && (primaryTime > 0 || first.screenshot) && (!sensitiveClip || first.screenshot)
                     && first.time >= primaryTime && acceptsImage(first)) image = first;
         }
         // The host applies the original tb_clipchip/tb_clip/correction-strip conditions.
@@ -373,14 +374,15 @@ final class ImageClipboardController {
         } else {
             chip = null;
         }
-        if (usable()) lastOrdinaryChip = sensitiveClip ? null : chip;
+        if (usable()) lastOrdinaryChip = sensitiveClip && image == null ? null : chip;
         changed();
     }
 
     private static Chip textChip(String text, boolean sensitive) {
+        if (sensitive) return new Chip("민감 정보", null, false);
         String one = text.replace('\n', ' ').replace('\r', ' ').trim();
         int end = one.offsetByCodePoints(0, Math.min(5, one.codePointCount(0, one.length())));
-        return new Chip(sensitive ? "•••••" : one.isEmpty() ? "␣" : one.substring(0, end), null, false);
+        return new Chip(one.isEmpty() ? "␣" : one.substring(0, end), null, false);
     }
 
     /** Current toolbar chip, or null when Ext would hide tbChip. */

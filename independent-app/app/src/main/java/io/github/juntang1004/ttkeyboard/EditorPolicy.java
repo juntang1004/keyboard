@@ -86,6 +86,21 @@ final class EditorPolicy {
                 || variation == InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT;
     }
 
+    static boolean allowsSearchTools(EditorInfo info) {
+        if (info == null || (info.inputType & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT
+                || asciiOnly(info.imeOptions)
+                || enterAction(info.imeOptions, info.actionId, info.actionLabel != null && info.actionLabel.length() > 0)
+                    != EditorInfo.IME_ACTION_SEARCH) return false;
+        int variation = info.inputType & InputType.TYPE_MASK_VARIATION;
+        return variation == InputType.TYPE_TEXT_VARIATION_NORMAL
+                || variation == InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT
+                || variation == InputType.TYPE_TEXT_VARIATION_FILTER;
+    }
+
+    static boolean allowsSearchClipboard(EditorInfo info) {
+        return allowsSearchTools(info) && (info.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0;
+    }
+
     /** TYPE_NULL editors (terminals, games) cannot hold a composing region; send plain text and keys. */
     static boolean rawKeys(int type) {
         return (type & InputType.TYPE_MASK_CLASS) == InputType.TYPE_NULL;

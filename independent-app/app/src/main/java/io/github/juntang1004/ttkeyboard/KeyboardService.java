@@ -16,17 +16,22 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.Toast;
 import android.widget.PopupWindow;
 import io.github.juntang1004.ttkeyboard.engine.HangulComposer;
+import java.util.ArrayDeque;
 
 /**
  * IME entry point. CorrectionSession keeps a bounded, transient keystroke window for
  * eligible text fields. Private fields bypass suggestion and touch learning.
  */
 public final class KeyboardService extends InputMethodService implements KeyboardPanel.Listener {
+    private record PastedText(int end, String text, String previous) {}
+    private static final int MAX_PASTE_UNDO = 16;
+    private static final int MAX_UNDO_TEXT = 8192;
     private final EditorAdapter adapter = new EditorAdapter(new ConnectionEditor(), SystemClock::uptimeMillis);
+    private final ArrayDeque<PastedText> pastedText = new ArrayDeque<>();
     private KeyboardPanel panel;
     private ImageClipboardController imageClipboard;
     private final CorrectionSession corrections = new CorrectionSession();
-    private boolean assistanceAllowed;
+    private boolean assistanceAllowed, searchTools, searchClipboard;
     private EditorInfo boundEditor;
     private InputConnection boundConnection;
     private android.os.IBinder boundToken;
@@ -54,15 +59,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         KeyFeedback.acquire(this);
         KoreanLexicon.preload(this);
         imageClipboard = new ImageClipboardController(this);
-        imageClipboard.setTextSink(text -> {
-            if (!toolsAllowed()) return false;
-            prepareToolbarAction();
-            InputConnection connection = getCurrentInputConnection();
-            int start = adapter.caretPosition();
-            if (connection == null || !connection.commitText(text, 1)) return false;
-            adapter.replacementCommitted(start < 0 ? -1 : start + text.length());
-            return true;
-        });
+        imageClipboard.setTextSink(this::pasteText);
         imageClipboard.setOnChangedListener(this::refreshClipboardChip);
     }
 
@@ -93,7 +90,8 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         android.view.inputmethod.InputBinding binding = getCurrentInputBinding();
         android.os.IBinder token = binding == null ? null : binding.getConnectionToken();
         boolean allowed = info != null && EditorPolicy.allowsTypingAssistance(info.inputType, info.imeOptions);
-        boolean same = restarting && assistanceAllowed && allowed && current != null
+        boolean nextSearchTools = EditorPolicy.allowsSearchTools(info);
+        boolean same = restarting && (assistanceAllowed || searchTools) && (allowed || nextSearchTools) && current != null
                 && (boundConnection == current || (token != null && token.equals(boundToken)))
                 && boundEditor != null && java.util.Objects.equals(boundEditor.packageName, info.packageName)
                 && boundEditor.fieldId == info.fieldId && boundEditor.inputType == info.inputType
@@ -102,6 +100,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         boundEditor = info;
         boundConnection = current;
         boundToken = token;
+        if (!same) pastedText.clear();
         if (same && corrections.ownsCurrentSelection(adapter, current)
                 && (!adapter.composing() || (adapter.composingStart() >= 0
                     && current.setComposingRegion(adapter.composingStart(), adapter.caretPosition())))) return;
@@ -109,8 +108,10 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         imageClipboard.setEditor(info);
         closeTools();
         assistanceAllowed = allowed;
+        searchTools = nextSearchTools;
+        searchClipboard = EditorPolicy.allowsSearchClipboard(info);
         configureCorrections();
-        if (panel != null) panel.setEditorAccess(!assistanceAllowed, imageClipboard.selectionToolbar());
+        updatePanelAccess();
         if (panel != null) panel.cancelKeyRepeats();
         if (info == null) {
             adapter.startInput(0, 0, 0, false, -1, -1, restarting);
@@ -126,7 +127,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     @Override
     public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info, restarting);
-        imageClipboard.setActive(toolsAllowed());
+        imageClipboard.setActive(mediaToolsAllowed());
         refresh();
     }
 
@@ -136,6 +137,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         imageClipboard.setActive(false);
         closeTools();
         if (panel != null && assistanceAllowed) panel.finishTouchInput();
+        corrections.finishRetype();
         corrections.clear();
         if (panel != null) panel.cancelKeyRepeats();
         adapter.flush();
@@ -152,7 +154,10 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         closeTools();
         if (panel != null && assistanceAllowed) panel.finishTouchInput();
         assistanceAllowed = false;
+        searchTools = searchClipboard = false;
         if (panel != null) panel.setPrivateField(true);
+        pastedText.clear();
+        corrections.finishRetype();
         corrections.clear();
         adapter.finishInput();
         super.onFinishInput();
@@ -168,17 +173,18 @@ public final class KeyboardService extends InputMethodService implements Keyboar
                 && newSelEnd != shiftSelectionAnchor) {
             InputConnection connection = getCurrentInputConnection();
             if (collapsedCaret(connection) == newSelEnd && connection.setSelection(shiftSelectionAnchor, newSelEnd)) {
+                if (panel != null) panel.notifySelectionMoved();
                 adapter.selectionChanged(shiftSelectionAnchor, newSelEnd, -1, -1);
                 return;
             }
         }
         if (adapter.consumeEarlierComposingSelection(newSelStart, newSelEnd, candidatesStart, candidatesEnd)) return;
-        if (assistanceAllowed && adapter.caretPosition() < 0 && newSelStart == newSelEnd
+        if (correctionAllowed() && adapter.caretPosition() < 0 && newSelStart == newSelEnd
                 && corrections.anchorReportedComposition(getCurrentInputConnection(), newSelEnd, candidatesStart, candidatesEnd)) {
             adapter.selectionChanged(newSelStart, newSelEnd, candidatesStart, candidatesEnd);
             return;
         }
-        if (assistanceAllowed && !processingKey && newSelStart == newSelEnd
+        if (correctionAllowed() && !processingKey && newSelStart == newSelEnd
                 && newSelEnd != adapter.caretPosition() && corrections.ownsCurrentSelection(adapter, getCurrentInputConnection())) return;
         if (!processingKey && !corrections.expectsDeleteSelection(newSelStart, newSelEnd)
                 && (newSelStart != newSelEnd || newSelEnd != adapter.caretPosition())) {
@@ -219,6 +225,15 @@ public final class KeyboardService extends InputMethodService implements Keyboar
 
     @Override
     public void onTouchKey(String key, String alternative, float x, float y, boolean landscape) {
+        handleTouchKey(key, alternative, x, y, x, landscape);
+    }
+
+    @Override
+    public void onRemappedTouchKey(String key, float rawX, boolean landscape) {
+        handleTouchKey(key, null, Float.NaN, Float.NaN, rawX, landscape);
+    }
+
+    private void handleTouchKey(String key, String alternative, float x, float y, float directionalX, boolean landscape) {
         long request = ++selectionRequest;
         dismissSelectionActions();
         if (KeyGestures.SELECT_CANCEL.equals(key)) {
@@ -230,11 +245,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
             return;
         }
         if ("@undo".equals(key)) {
-            if (toolsAllowed()) {
-                prepareToolbarAction();
-                InputConnection connection = getCurrentInputConnection();
-                if (connection != null) connection.performContextMenuAction(android.R.id.undo);
-            }
+            undoToolbarAction();
             return;
         }
         if ("@voice".equals(key)) {
@@ -245,7 +256,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
             return;
         }
         if ("@pasteclip".equals(key)) {
-            if (toolsAllowed() && imageClipboard.chip() != null) {
+            if (mediaToolsAllowed() && imageClipboard.chip() != null) {
                 prepareToolbarAction();
                 if (!imageClipboard.pasteChip()) Toast.makeText(this,
                         R.string.tt_clip_paste_unavailable, Toast.LENGTH_SHORT).show();
@@ -253,11 +264,13 @@ public final class KeyboardService extends InputMethodService implements Keyboar
             return;
         }
         if ("@settings".equals(key)) {
+            corrections.finishRetype();
             corrections.clear();
             openSettings();
             return;
         }
         if ("@ime".equals(key)) {
+            corrections.finishRetype();
             corrections.clear();
             showPicker();
             return;
@@ -272,7 +285,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
             processingKey = true;
             try {
                 KeyGestures.apply(this, adapter, key);
-                if (KeyGestures.SELECT_START.equals(key) && assistanceAllowed) {
+                if (KeyGestures.SELECT_START.equals(key) && assistanceAllowed && KeyGestureOptions.shiftSelection(this)) {
                     int position = collapsedCaret(getCurrentInputConnection());
                     shiftSelectionAnchor = position >= 0 ? position : adapter.caretPosition();
                 }
@@ -281,10 +294,12 @@ public final class KeyboardService extends InputMethodService implements Keyboar
             }
             return;
         }
+        if (!"@shift".equals(key)) pastedText.clear();
         processingKey = true;
         try {
-            boolean redraw = assistanceAllowed
-                    ? corrections.dispatch(key, alternative, x, y, landscape, adapter, getCurrentInputConnection())
+            boolean redraw = correctionAllowed()
+                    ? corrections.dispatch(key, alternative, x, y, directionalX, landscape,
+                            panel != null && panel.splitKeyLayout(), adapter, getCurrentInputConnection())
                     : adapter.onKey(key);
             if (redraw) refresh();
             if (panel != null) {
@@ -299,9 +314,9 @@ public final class KeyboardService extends InputMethodService implements Keyboar
 
     private void refreshCorrectionChip() {
         if (panel == null) return;
-        String suggestion = assistanceAllowed ? corrections.label() : null;
-        String applied = assistanceAllowed && suggestion == null ? corrections.appliedLabel() : null;
-        boolean hold = assistanceAllowed && applied == null && suggestion == null
+        String suggestion = correctionAllowed() ? corrections.label() : null;
+        String applied = correctionAllowed() && suggestion == null ? corrections.appliedLabel() : null;
+        boolean hold = correctionAllowed() && applied == null && suggestion == null
                 && corrections.holdsCorrectionSlot();
         String label = applied != null ? applied : hold ? corrections.pendingLabel() : suggestion;
         panel.setCorrection(label, applied != null, hold, applied == null && corrections.combinedPreview());
@@ -310,18 +325,28 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     private void configureCorrections() {
         corrections.configure(this, assistanceAllowed && TypingOptions.suggestions(this),
                 assistanceAllowed && TypingOptions.autoCorrect(this),
-                assistanceAllowed ? TypingOptions.rules(this) : java.util.Collections.emptyMap());
+                assistanceAllowed ? TypingOptions.rules(this) : java.util.Collections.emptyMap(),
+                searchTools && !assistanceAllowed);
     }
 
     @Override public boolean trainingEditor() {
         return Calib.trainingFor(this, getCurrentInputEditorInfo());
     }
 
-    private boolean toolsAllowed() { return assistanceAllowed || trainingEditor(); }
+    private boolean correctionAllowed() { return assistanceAllowed || searchTools; }
+
+    private boolean toolsAllowed() { return correctionAllowed() || trainingEditor(); }
+
+    private boolean mediaToolsAllowed() { return assistanceAllowed || searchClipboard || trainingEditor(); }
+
+    private void updatePanelAccess() {
+        if (panel != null)
+            panel.setEditorAccess(!assistanceAllowed, imageClipboard.selectionToolbar(), searchTools, searchClipboard);
+    }
 
     private void refresh() {
         if (panel != null) {
-            panel.setEditorAccess(!assistanceAllowed, imageClipboard.selectionToolbar());
+            updatePanelAccess();
             boolean training = trainingEditor();
             EditorPolicy.Page page = training ? EditorPolicy.Page.KOREAN : adapter.page();
             panel.setFieldPolicy(training ? page : adapter.basePage(), !training && adapter.asciiOnly(), !training && adapter.numericPin());
@@ -334,13 +359,13 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     }
 
     @Override public View createClipboardPanel(Runnable close) {
-        if (toolsAllowed()) prepareToolbarAction();
+        if (mediaToolsAllowed()) prepareToolbarAction();
         else if (!imageClipboard.selectionToolbar()) return null;
         return imageClipboard.createPanel(close);
     }
 
     @Override public View createSketchPanel(Runnable close, int keyboardHeight) {
-        if (!toolsAllowed()) return null;
+        if (!mediaToolsAllowed()) return null;
         prepareToolbarAction();
         return imageClipboard.createSketchPanel(close, keyboardHeight);
     }
@@ -359,11 +384,82 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     private void prepareToolbarAction() {
         cancelShiftSelection();
         adapter.flush();
+        corrections.finishRetype();
         corrections.clear();
         if (panel != null) {
             panel.clearTouchContext();
             panel.setSuggestion(null);
         }
+    }
+
+    private boolean pasteText(String text) {
+        if (!toolsAllowed()) return false;
+        prepareToolbarAction();
+        InputConnection connection = getCurrentInputConnection();
+        if (connection == null) return false;
+        int start = adapter.caretPosition();
+        CharSequence selected = connection.getSelectedText(0);
+        boolean knownSelection = selected != null || !adapter.hasSelection();
+        String previous = selected == null ? "" : selected.toString();
+        if (start < 0 && previous.isEmpty() && knownSelection) start = collapsedCaret(connection);
+        if (!connection.commitText(text, 1)) return false;
+        int end = start < 0 ? -1 : start + text.length();
+        adapter.replacementCommitted(end);
+        if (end < 0 || text.isEmpty() || !knownSelection
+                || text.length() > MAX_UNDO_TEXT || previous.length() > MAX_UNDO_TEXT) {
+            pastedText.clear();
+        } else {
+            if (pastedText.size() == MAX_PASTE_UNDO) pastedText.removeFirst();
+            pastedText.addLast(new PastedText(end, text, previous));
+        }
+        return true;
+    }
+
+    private void undoToolbarAction() {
+        if (!toolsAllowed()) return;
+        InputConnection connection = getCurrentInputConnection();
+        if (connection == null) return;
+        corrections.discardRetype();
+        processingKey = true;
+        try {
+            if (corrections.undo(adapter, connection) || undoPaste(connection)) {
+                if (panel != null) panel.clearTouchContext();
+                refreshCorrectionChip();
+            } else {
+                prepareToolbarAction();
+                if (!connection.performContextMenuAction(android.R.id.undo)) {
+                    long now = SystemClock.uptimeMillis();
+                    connection.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN,
+                            KeyEvent.KEYCODE_Z, 0, KeyEvent.META_CTRL_ON));
+                    connection.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP,
+                            KeyEvent.KEYCODE_Z, 0, KeyEvent.META_CTRL_ON));
+                }
+            }
+        } finally {
+            processingKey = false;
+        }
+    }
+
+    private boolean undoPaste(InputConnection connection) {
+        PastedText last = pastedText.peekLast();
+        if (last == null) return false;
+        int live = collapsedCaret(connection);
+        CharSequence tail = connection.getTextBeforeCursor(last.text.length(), 0);
+        if ((live >= 0 && live != last.end) || adapter.hasSelection()
+                || tail == null || !last.text.contentEquals(tail)) {
+            pastedText.clear();
+            return false;
+        }
+        if (live == last.end) adapter.replacementCommitted(live);
+        if (adapter.caretPosition() != last.end
+                || !CorrectionSession.replace(adapter, connection, last.text, last.previous, tail.toString())) {
+            pastedText.clear();
+            return false;
+        }
+        pastedText.removeLast();
+        cancelShiftSelection();
+        corrections.clear();
+        return true;
     }
 
     private static int collapsedCaret(InputConnection connection) {

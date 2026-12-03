@@ -50,20 +50,18 @@ final class ClipPanel extends LinearLayout {
         List<MixedClips.Item> items = MixedClips.items(getContext());
         rows.removeAllViews();
         Context context = getContext();
-        if (ImageClipboardSettings.enabled(context)) {
-            boolean access = AutoScreenshots.hasPhotoAccess(context);
-            if (!access || AutoScreenshots.previouslyDisabled(context)) {
-                TextView settings = text(access ? "새 스크린샷 기록 켜기" : "사진 전체 접근 허용 · 스크린샷 자동 보관", 13);
-                settings.setGravity(Gravity.CENTER);
-                settings.setOnClickListener(v -> {
-                    if (access) {
-                        AutoScreenshots.includeNewScreenshots(context);
-                        AutoScreenshots.refresh(context);
-                        refresh();
-                    } else AutoScreenshots.PermissionActivity.request(context);
-                });
-                rows.addView(settings, -1, dp(44));
-            }
+        boolean access = AutoScreenshots.hasPhotoAccess(context);
+        if (!access || AutoScreenshots.previouslyDisabled(context)) {
+            TextView settings = text(access ? "새 스크린샷 기록 켜기" : "사진 전체 접근 허용 · 스크린샷 자동 보관", 13);
+            settings.setGravity(Gravity.CENTER);
+            settings.setOnClickListener(v -> {
+                if (access) {
+                    AutoScreenshots.includeNewScreenshots(context);
+                    AutoScreenshots.refresh(context);
+                    refresh();
+                } else AutoScreenshots.PermissionActivity.request(context);
+            });
+            rows.addView(settings, -1, dp(44));
         }
         if (items.isEmpty()) {
             TextView empty = text("복사한 글과 이미지가 여기에 표시돼요", 14);

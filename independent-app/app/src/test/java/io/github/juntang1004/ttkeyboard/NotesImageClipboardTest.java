@@ -59,7 +59,7 @@ public class NotesImageClipboardTest {
     @Test public void plainTextMimeWithEmbeddedImageRetainsTheImage() throws Exception {
         ClipData html = ImageClipboardTest.note(0xff175491);
         ClipData plain = ClipData.newPlainText("note", html.getItemAt(0).getHtmlText());
-        ImageClipboardSettings.setEnabled(app, true);
+        AutoScreenshots.refresh(app);
         try {
             MixedClips.clear(app);
             MixedClips.observe(app, plain);
@@ -69,7 +69,7 @@ public class NotesImageClipboardTest {
             assertTrue(history.get(0).image);
             assertTrue(ClipImages.exists(app, history.get(0).uri()));
         } finally {
-            ImageClipboardSettings.setEnabled(app, false);
+            ImageClipboardSettings.setEditorBlocked(app, true);
             MixedClips.clear(app);
             ShadowLooper.idleMainLooper();
         }
@@ -111,7 +111,7 @@ public class NotesImageClipboardTest {
         bitmap.recycle();
         byte[] bytes = png.toByteArray();
         Shadows.shadowOf(app.getContentResolver()).registerInputStreamSupplier(source, () -> new ByteArrayInputStream(bytes));
-        ImageClipboardSettings.setEnabled(app, true);
+        AutoScreenshots.refresh(app);
         try {
             MixedClips.clear(app);
             ClipData note = new ClipData("synthetic note", new String[]{"text/html"},
@@ -130,7 +130,7 @@ public class NotesImageClipboardTest {
                 assertArrayEquals(bytes, stored.readAllBytes());
             }
         } finally {
-            ImageClipboardSettings.setEnabled(app, false);
+            ImageClipboardSettings.setEditorBlocked(app, true);
             MixedClips.clear(app);
             ShadowLooper.idleMainLooper();
         }

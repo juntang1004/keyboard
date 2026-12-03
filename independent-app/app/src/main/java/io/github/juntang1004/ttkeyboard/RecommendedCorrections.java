@@ -29,7 +29,8 @@ final class RecommendedCorrections {
             new Group("ㅔ 대신 ㅐ", 1, "후ㅐ → 훼",
                     vowelRules("ㅜㅐ", "ㅜㅔ")),
             new Group("ㅎ 대신 ㅗ", 1, "ㅘ루 → 하루 · 빨가ㅗ다 → 빨갛다",
-                    Arrays.asList(pair("ㅗㅏㄹㅜ", "ㅎㅏㄹㅜ"), pair("ㅃㅏㄹㄱㅏㅗㄷㅏ", "ㅃㅏㄹㄱㅏㅎㄷㅏ")))));
+                    Arrays.asList(pair("ㅗㅏㄹㅜ", "ㅎㅏㄹㅜ"), pair("ㅃㅏㄹㄱㅏㅗㄷㅏ", "ㅃㅏㄹㄱㅏㅎㄷㅏ"))))
+            .stream().filter(group -> !group.pairs.isEmpty()).collect(java.util.stream.Collectors.toList()));
     private static final Map<String, String> PATTERNS = new HashMap<>();
 
     static {
@@ -44,6 +45,10 @@ final class RecommendedCorrections {
         Map<String, String> result = new HashMap<>(PATTERNS);
         result.keySet().removeAll(excluded);
         return result;
+    }
+
+    static Map<String, String> patterns() {
+        return Collections.unmodifiableMap(PATTERNS);
     }
 
     static boolean excludedPair(Set<String> excluded, String from, String to) {
@@ -62,6 +67,7 @@ final class RecommendedCorrections {
             this.examples = examples;
             List<Pair> all = new ArrayList<>(patternPairs);
             Collections.addAll(all, examplesToAdd);
+            all.removeIf(pair -> BrokenWordCorrection.coversPair(pair.from, pair.to));
             this.pairs = Collections.unmodifiableList(all);
         }
     }

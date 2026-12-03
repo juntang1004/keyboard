@@ -21,6 +21,7 @@ public class TouchHistoryTest {
         Calib.reloadForTest();
         TouchLearning.reset(app);
         TouchLearning.setEnabled(app,true);
+        Calib.loadHistory(app);
     }
 
     @Test public void fiveObservationsEnableRecentWeightedRecommendationsAndPreserveManualScale() {
@@ -60,17 +61,59 @@ public class TouchHistoryTest {
         }
         Calib.saveSamples(app);
         Calib.reloadForTest();
+        long start = System.nanoTime();
         assertEquals(TouchHistory.LIMIT,TouchHistory.size(app));
+        long drainMillis = (System.nanoTime() - start) / 1_000_000;
+        Calib.reloadForTest();
+        start = System.nanoTime();
+        assertEquals(TouchHistory.LIMIT, TouchHistory.size(app));
+        long readMillis = (System.nanoTime() - start) / 1_000_000;
+        start = System.nanoTime();
         assertFalse(Calib.stats().containsKey("ㅂ"));
+        assertEquals(0, Calib.errorsWith(Calib.recommend()));
+        long compareMillis = (System.nanoTime() - start) / 1_000_000;
+        long storedBytes = app.getDatabasePath(TouchSampleStore.FILE).length();
+        assertTrue(storedBytes > 0 && storedBytes < 4_000_000);
+        System.out.println("100,000 touch samples: " + storedBytes + " bytes, batch drain + read " + drainMillis
+                + " ms, read alone " + readMillis
+                + " ms, stats and one range comparison " + compareMillis + " ms");
         add(10,11,1.49f,1.46f,TouchHistory.Source.CORRECTION);
         TouchHistory.clearPoints(app,TouchHistory.Source.NORMAL);
         assertEquals(1,TouchHistory.size(app));
-        Calib.Sample latest=Calib.samples.get(0);
+        Calib.Sample latest=Calib.samples.getFirst();
         assertEquals('F',latest.src);
         assertEquals(TouchGeometry.calibId(10), latest.t);
         assertEquals(TouchGeometry.calibId(11), latest.p);
         TouchHistory.clearPoints(app,null);
         assertEquals(0,TouchHistory.size(app));
+    }
+
+    @Test public void migratesOldTouchPreferencesExactlyOnceAndPreservesTheirSource() {
+        Calib.reloadForTest();
+        app.getSharedPreferences(Calib.FILE, 0).edit()
+                .putString("calib_samples", "ㅂ|ㅈ|0.125|-0.25|F;ㅈ|ㅈ|0|0|N;ㅂ|ㅅ|4|0|F").commit();
+        assertEquals(2, TouchHistory.size(app));
+        assertEquals(1, Calib.countSrc('F'));
+        assertEquals(-.25f, Calib.samples.getFirst().dy, .0001f);
+        Calib.reloadForTest();
+        assertEquals(2, TouchHistory.size(app));
+    }
+
+    @Test public void distantSlipsAreIgnoredUnlessTheActivePaintBringsTheBoundaryClose() {
+        Calib.setKeyPixels(app, 100, 150);
+        assertTrue(Calib.nearError("ㅂ", .65f, 0f));
+        assertFalse(Calib.nearError("ㅂ", .66f, 0f));
+        assertTrue(Calib.nearError("ㅂ", 0f, -1.15f));
+        assertFalse(Calib.nearError("ㅂ", 0f, -1.16f));
+        assertFalse(TouchHistory.record(app, EN, false, 0, 1, 1.38f, .5f, TouchHistory.Source.CORRECTION));
+        assertEquals(0, TouchHistory.size(app));
+        Calib.paint[Calib.cell(1.32f, .5f)] = 0;
+        Calib.savePaint(app);
+        add(0, 1, 1.38f, .5f, TouchHistory.Source.CORRECTION);
+        assertEquals(1, Calib.countSrc('F'));
+        Calib.clearKeyPaint(app, "ㅂ");
+        assertFalse(TouchHistory.record(app, EN, false, 0, 1, 1.38f, .5f, TouchHistory.Source.CORRECTION));
+        assertEquals(1, TouchHistory.size(app));
     }
 
     @Test public void unconfirmedTouchesSettleAfterSixSubsequentPressesAndExplicitCorrectionIsRetained() {

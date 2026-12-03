@@ -10,6 +10,13 @@
         <item name="android:backgroundDimEnabled">false</item>
     </style>
     <string name="app_name">ㅜㅜ키보드</string>
+    <string name="tt_broken_word_rule">깨진 어절 자동 교정</string>
+    <string name="tt_rule_description">설명 보기</string>
+    <string name="tt_broken_word_description">앞뒤 모음의 좌우 이웃을 한 키씩 바꿔 다시 조합해요. 으ㅏ는 의로, 고ㅑ는 괘로 고쳐요. 꾸ㅏ처럼 후보가 여러 개면 터치 위치와 어절을 보고 판단해요.</string>
+    <string name="tt_particle_rule">받침에 맞는 조사</string>
+    <string name="tt_particle_rule_description">사전에서 확인되는 어절의 은·는, 이·가, 을·를을 앞말의 받침에 맞춰요. 예를 들어 책를을 책을로 고쳐요.</string>
+    <string name="tt_repeated_key_rule">두 번 눌린 키 교정</string>
+    <string name="tt_repeated_key_rule_description">같은 키를 연달아 눌러 한글 조합이 깨졌을 때 한 키를 빼고 확인해요. 안녕ㅎ하세요를 안녕하세요로 고쳐요.</string>
     <string name="tt_selection_mode">선택모드</string>
     <string name="tt_toolbar_undo">되돌리기</string>
     <string name="tt_switch_to_this_keyboard">%1$s로 바꾸기</string>

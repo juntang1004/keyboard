@@ -8,12 +8,11 @@
     <string name="tt_rules_footer">항목을 눌러 규칙을 수정할 수 있습니다. 최근 30일·전체 횟수와 마지막 사용일을 표시하며, 1,000회 이상은 999+로 표시합니다.</string>
     <string name="tt_spell_guidance">잘못된 표기와 바른 표기를 모았습니다. 항목을 끄면 그 맞춤법을 제안하지 않습니다.</string>
     <string name="tt_spell_footer">키보드의 맞춤법 제안을 눌러 고친 횟수를 집계합니다.</string>
-    <string name="tt_learned_footer">삭제하면 같은 오타가 다시 모일 수 있습니다. 앞으로 무시하면 제외 목록에 보관합니다.</string>
+    <string name="tt_learned_footer">삭제한 오타도 다시 고치면 수집할 수 있습니다.</string>
     <string name="tt_remove_singles">1번 교정 모두 지우기</string>
     <string name="tt_remove_all">모든 목록 지우기</string>
     <string name="tt_learn_times_new">%1$d번 고침</string>
     <string name="tt_learn_promote">자동 교정 등록</string>
-    <string name="tt_learn_ignore_text">앞으로 무시</string>
     <string name="tt_month_header">1,000어절당 교정 횟수</string>
     <string name="tt_two_months">이번 달 %1$s   ·   지난달 %2$s</string>
     <string name="tt_list_total">총 %1$d개</string>
@@ -48,7 +47,6 @@
     <item type="id" name="tt_filter_all"/>
     <item type="id" name="tt_filter_vowels"/>
     <item type="id" name="tt_learn_delete"/>
-    <item type="id" name="tt_learn_ignore"/>
     <item type="id" name="tt_learn_register"/>
     <item type="id" name="tt_spell_toggle_row"/>
     <item type="id" name="tt_spell_forms"/>

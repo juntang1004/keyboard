@@ -35,7 +35,7 @@ final class EmojiPanel extends LinearLayout {
     private static final String[] NAMES = {"최근 사용", "스마일", "사람", "동물·자연", "음식",
             "여행·장소", "활동", "사물", "기호", "깃발"};
     private static final String[] ICONS = {"😀", "👋", "🐻", "🍔", "🚗", "⚽", "💡", "🔣", "🏳️"};
-    private static final int MAX_RECENT = 32;
+    private static final int MAX_RECENT = 64;
     private static List<List<String>> catalog;
 
     private final SharedPreferences prefs;
@@ -46,16 +46,15 @@ final class EmojiPanel extends LinearLayout {
     private final GridView grid;
     private final TextView heading, empty;
     private final BooleanSupplier remember;
-    private final int ink, accent, onAccent, ripple;
+    private final int ink, selectedSurface, ripple;
     private final int slop;
     private int category = -1;
 
-    EmojiPanel(Context context, int ink, int surface, int accent, int onAccent, int ripple,
+    EmojiPanel(Context context, int ink, int surface, int selectedSurface, int ripple,
                BooleanSupplier remember, BiConsumer<View, String> input) {
         super(context);
         this.ink = ink;
-        this.accent = accent;
-        this.onAccent = onAccent;
+        this.selectedSurface = selectedSurface;
         this.ripple = ripple;
         this.remember = remember;
         slop = ViewConfiguration.get(context).getScaledTouchSlop();
@@ -64,13 +63,18 @@ final class EmojiPanel extends LinearLayout {
         if (remember.getAsBoolean()) {
             for (String glyph : prefs.getString("recent", "").split("\n")) {
                 if (!glyph.isEmpty()) recent.add(glyph);
+                if (recent.size() == MAX_RECENT) break;
             }
         }
         setOrientation(VERTICAL);
         setLayoutDirection(LAYOUT_DIRECTION_LTR);
+        setBackgroundColor(selectedSurface);
 
         LinearLayout header = new LinearLayout(context);
+        header.setBackgroundColor(Color.WHITE);
         ImageButton close = icon(R.drawable.ic_keyboard, "이모지 닫기");
+        close.setImageTintList(ColorStateList.valueOf(Color.WHITE));
+        close.setBackground(face(0xff5342be, dp(8)));
         close.setTag("@emoji");
         close.setOnClickListener(v -> input.accept(v, "@emoji"));
         header.addView(close, new LayoutParams(dp(40), -1));
@@ -194,10 +198,10 @@ final class EmojiPanel extends LinearLayout {
             boolean active = i == index;
             View tab = tabs[i];
             tab.setSelected(active);
-            int color = active ? onAccent : ink;
-            if (tab instanceof TextView) ((TextView) tab).setTextColor(color);
-            else ((ImageButton) tab).setImageTintList(ColorStateList.valueOf(color));
-            tab.setBackground(face(active ? accent : Color.TRANSPARENT, dp(9)));
+            tab.setBackground(active ? selectedTabFace() : face(Color.TRANSPARENT, dp(9)));
+            int tabInk = active ? ink : Color.BLACK;
+            if (tab instanceof ImageButton) ((ImageButton) tab).setImageTintList(ColorStateList.valueOf(tabInk));
+            if (tab instanceof TextView) ((TextView) tab).setTextColor(tabInk);
         }
         strip.post(() -> {
             View tab = tabs[category];
@@ -271,6 +275,14 @@ final class EmojiPanel extends LinearLayout {
         mask.setColor(Color.WHITE);
         mask.setCornerRadius(radius);
         return new RippleDrawable(ColorStateList.valueOf(ripple), fill, mask);
+    }
+
+    private RippleDrawable selectedTabFace() {
+        int radius = dp(9);
+        GradientDrawable fill = new GradientDrawable();
+        fill.setColor(selectedSurface);
+        fill.setCornerRadii(new float[]{radius, radius, radius, radius, 0, 0, 0, 0});
+        return new RippleDrawable(ColorStateList.valueOf(ripple), fill, null);
     }
 
     private int dp(int value) {

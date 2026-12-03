@@ -13,6 +13,23 @@ import org.junit.Test;
 
 /** Uses only compile-time constants from android.jar, so no Android runtime is required. */
 public class EditorPolicyTest {
+    @Test public void searchToolsRespectTheEditorKindAndClipboardPrivacyFlag() {
+        EditorInfo info = new EditorInfo();
+        info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        info.imeOptions = EditorInfo.IME_ACTION_SEARCH;
+        assertTrue(EditorPolicy.allowsSearchTools(info));
+        assertTrue(EditorPolicy.allowsSearchClipboard(info));
+        assertFalse(EditorPolicy.allowsTypingAssistance(info.inputType, info.imeOptions));
+        info.imeOptions |= EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+        assertTrue(EditorPolicy.allowsSearchTools(info));
+        assertFalse(EditorPolicy.allowsSearchClipboard(info));
+        info.imeOptions = EditorInfo.IME_ACTION_DONE;
+        assertFalse(EditorPolicy.allowsSearchTools(info));
+        info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
+        info.imeOptions = EditorInfo.IME_ACTION_SEARCH;
+        assertFalse(EditorPolicy.allowsSearchTools(info));
+    }
+
     @Test public void asciiEditorsStartWithTheEnglishKeys() {
         assertEquals(EditorPolicy.Page.ENGLISH, EditorPolicy.initialPage(
                 InputType.TYPE_CLASS_TEXT, EditorInfo.IME_FLAG_FORCE_ASCII));

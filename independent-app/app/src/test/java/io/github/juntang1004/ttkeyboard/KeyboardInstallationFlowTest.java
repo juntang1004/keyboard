@@ -17,6 +17,7 @@ import android.view.inputmethod.InputConnectionWrapper;
 import android.view.inputmethod.InputContentInfo;
 import android.widget.EditText;
 import android.widget.Switch;
+import android.widget.TextView;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -57,25 +58,21 @@ public class KeyboardInstallationFlowTest {
         }
     }
 
-    @Test public void settingsOpenTheCombinedClipboardAndKeepItsSingleSwitch() {
+    @Test public void settingsOpenClipboardHistoryManagementWithoutAnEnableSwitch() {
         ActivityController<SettingsActivity> host = Robolectric.buildActivity(SettingsActivity.class).setup();
         try {
             assertTrue(host.get().findViewById(R.id.tt_clipboard_entry).performClick());
             Intent open = shadowOf(host.get()).getNextStartedActivity();
             assertNotNull(open);
             assertEquals(CorrectionSettingsActivity.class.getName(), open.getComponent().getClassName());
+            assertEquals("clip", open.getStringExtra(SettingsUi.EXTRA_PAGE));
             ActivityController<CorrectionSettingsActivity> detail =
                     Robolectric.buildActivity(CorrectionSettingsActivity.class, open).setup();
             try {
-                Switch toggle = findSwitch(detail.get().findViewById(android.R.id.content));
-                assertNotNull(toggle);
-                if (toggle.isChecked()) toggle.performClick();
-                assertFalse(ImageClipboardSettings.enabled(detail.get()));
-                toggle = findSwitch(detail.get().findViewById(android.R.id.content));
-                toggle.performClick();
-                assertTrue(ImageClipboardSettings.enabled(detail.get()));
-                detail.recreate();
-                assertTrue(findSwitch(detail.get().findViewById(android.R.id.content)).isChecked());
+                View content = detail.get().findViewById(android.R.id.content);
+                assertNull(findSwitch(content));
+                assertNotNull(SettingsTestViews.find(content, v -> v instanceof TextView
+                        && ((TextView) v).getText().toString().startsWith("클립보드 기록 모두 지우기")));
             } finally {
                 detail.pause().stop().destroy();
             }
@@ -101,7 +98,7 @@ public class KeyboardInstallationFlowTest {
         ServiceController<KeyboardService> ime = Robolectric.buildService(KeyboardService.class).create();
         try {
             KeyboardService service = ime.get();
-            ImageClipboardSettings.setEnabled(service, true);
+            AutoScreenshots.refresh(service);
             EditText field = host.get().findViewById(R.id.tt_test_field);
             field.requestFocus();
             field.setText("abc");
@@ -131,7 +128,7 @@ public class KeyboardInstallationFlowTest {
         ServiceController<KeyboardService> ime = Robolectric.buildService(KeyboardService.class).create();
         try {
             KeyboardService service = ime.get();
-            ImageClipboardSettings.setEnabled(service, true);
+            AutoScreenshots.refresh(service);
             EditText field = host.get().findViewById(R.id.tt_test_field);
             field.setText("입력란");
             field.setSelection(field.length());
@@ -211,8 +208,17 @@ public class KeyboardInstallationFlowTest {
             service.onCreateInputMethodInterface().startInput(input, info);
             KeyboardPanel panel = (KeyboardPanel) service.onCreateInputView();
             service.onStartInputView(info, false);
-            panel.findViewWithTag("@tool:phrases").performClick();
+            View phrases = panel.findViewWithTag("@tool:phrases");
+            View clipboard = panel.findViewWithTag("@clipboard");
+            clipboard.performClick();
+            assertEquals(KeyboardPanel.Tool.CLIPBOARD, panel.openTool());
+            assertTrue(clipboard.isSelected());
+            assertEquals(0xffdcd3f7, selectedFill(clipboard));
+            phrases.performClick();
             assertEquals(KeyboardPanel.Tool.PHRASES, panel.openTool());
+            assertFalse(clipboard.isSelected());
+            assertEquals(0, selectedFill(clipboard));
+            assertEquals(0xffdcd3f7, selectedFill(phrases));
             String[] examples = {"포항항", "123456789 하나은행", "ttkeyboard@gmail.com", "工으후루꾸"};
             for (int slot = 0; slot < 9; slot++) {
                 View tile = panel.findViewWithTag("phrase-slot-" + slot);
@@ -266,13 +272,18 @@ public class KeyboardInstallationFlowTest {
         return null;
     }
 
+    private static int selectedFill(View tool) {
+        return ((android.graphics.drawable.GradientDrawable) tool.getBackground().getCurrent())
+                .getColor().getDefaultColor();
+    }
+
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
     public void copyFromNoteThenTapToolbarChipInAnImageEditor() throws Exception {
         ActivityController<SettingsActivity> host = Robolectric.buildActivity(SettingsActivity.class).setup();
         ServiceController<KeyboardService> ime = Robolectric.buildService(KeyboardService.class).create();
         try {
             KeyboardService service = ime.get();
-            ImageClipboardSettings.setEnabled(service, true);
+            AutoScreenshots.refresh(service);
             EditText field = host.get().findViewById(R.id.tt_test_field);
             field.requestFocus();
             EditorInfo info = new EditorInfo();
